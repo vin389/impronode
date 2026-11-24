@@ -52,7 +52,7 @@ import cv2
 import numpy as np
 
 from node_editor.chessboard_detect import (
-    _read_gray, _reshape_corners, auto_subpix_window, canonicalize_corners)
+    FrameSource, _reshape_corners, auto_subpix_window, canonicalize_corners)
 
 SUBPIX_CRITERIA = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
 MATCH_FRACTION = 0.25          # matching tolerance = this x the smallest square (px)
@@ -400,6 +400,7 @@ def search_worker(paths: list, settings: list, threads: int, state: dict) -> Non
     n_set = len(settings)
     lock = state["lock"]
     ctx: dict = {}                                     # image index -> {"gray", "scaled", "dets", "left", "merger"}
+    source = FrameSource(paths, state["cancel"])       # video frames: read in order, a reader of this job
 
     def context(i: int):
         with lock:
@@ -409,7 +410,7 @@ def search_worker(paths: list, settings: list, threads: int, state: dict) -> Non
                               "seen": {}, "lock": threading.Lock(), "loaded": False}
         with c["lock"]:
             if not c["loaded"]:
-                c["gray"] = _read_gray(paths[i])
+                c["gray"] = source.gray(i)
                 c["loaded"] = True
         return c
 
@@ -485,6 +486,7 @@ def search_worker(paths: list, settings: list, threads: int, state: dict) -> Non
             for i in range(len(paths)):
                 for k in range(n_set):
                     ex.submit(task, i, k)
+        source.close()
         for i in list(ctx.keys()):                     # cancelled: merge what the started images found
             finish(i, partial=True)
     except Exception as e:

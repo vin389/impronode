@@ -239,6 +239,9 @@ TRACKING SETTINGS
   Invalid values are shown in red; Run stays disabled until all are valid.
 
 RUN / STOP
+  A file that cannot be read during Run (USB drive unplugged, network share
+  down) is waited for -- the progress line says which file -- and tracking
+  goes on when it is back; Stop ends the run.
   Run tracks in a background thread with a progress bar. Stop takes effect
   after the frame currently being processed; the frames tracked so far are
   kept (the rest is NaN).
@@ -442,6 +445,31 @@ class FrameSource:
         gray = self.read_gray(i)
         return gray, time.perf_counter() - t
 
+    def path_of(self, i: int) -> str:
+        """The file frame i comes from."""
+        if self.reader is not None:
+            return self.paths[0]
+        return self.paths[i] if 0 <= i < len(self.paths) else ""
+
+    def available(self, i: int) -> bool:
+        """Whether frame i's file can be opened and read right now (False
+        while a drive is unplugged or a network share is down)."""
+        try:
+            with open(self.path_of(i), "rb") as fh:
+                fh.read(1)
+            return True
+        except OSError:
+            return False
+
+    def recover(self) -> None:
+        """After the files were unreachable: drop cached decodes; a video is
+        re-opened (its old handle is dead)."""
+        with self._lock:
+            self._gray_cache.clear()
+            self._last = None
+        if self.reader is not None:
+            self.reader.recover()
+
     def name(self, i: int) -> str:
         if self.reader is not None:
             return f"{os.path.basename(self.paths[0])}  frame {i + 1}"
@@ -473,6 +501,75 @@ def _tracking_passes(S: int, ref_index: int | None, ref_before: bool) -> list[li
     if ref_index is not None:
         return [p for p in (list(range(ref_index + 1, S)), list(range(ref_index - 1, -1, -1))) if p]
     return [list(range(S))] if ref_before else [list(range(S - 1, -1, -1))]
+
+
+FILE_RETRY_S = 1.0                 # while a file is unreachable: check again every second
+BAD_FILE_TRIES = 3                 # a readable file that does not decode: tries before it counts as bad
+
+
+def _read_or_wait(source, i: int, state: dict, first=None):
+    """Frame i as grey, waiting while its file is unreachable.
+
+    A file that cannot be opened (drive unplugged, network share down) is
+    waited for -- until it is back or the run is cancelled; state["info"]
+    ["waiting"] tells the UI which file and since when. A file that opens but
+    does not decode is tried BAD_FILE_TRIES times and then counts as a bad
+    frame (None). `first` = a (gray, seconds) already read for frame i.
+    Returns (gray or None, seconds spent reading)."""
+    info = state["info"]
+    gray, t_read = first if first is not None else source.read_gray_timed(i)
+    if gray is not None:
+        return gray, t_read
+    t0 = time.perf_counter()
+    tries, waited = 1, False
+    while not state["cancel"].is_set():
+        if source.available(i):
+            if waited:
+                source.recover()
+                waited = False
+                info.pop("waiting", None)
+                info["phase"] = info.pop("phase_before_wait", "running")
+                tries = 0
+            if tries >= BAD_FILE_TRIES:
+                break
+            gray, _t = source.read_gray_timed(i)
+            tries += 1
+            if gray is not None:
+                return gray, time.perf_counter() - t0
+            time.sleep(0.2)
+            continue
+        if not waited:
+            waited = True
+            state["waits"] = state.get("waits", 0) + 1
+            info["waiting"] = {"file": source.path_of(i), "frame": i + 1, "since": time.time()}
+            info["phase_before_wait"] = info.get("phase", "running")
+            info["phase"] = f"waiting for file {os.path.basename(source.path_of(i))} (unreachable)"
+        state["cancel"].wait(FILE_RETRY_S)
+    if waited:
+        info.pop("waiting", None)
+        info["phase"] = info.pop("phase_before_wait", "running")
+    return None, time.perf_counter() - t0
+
+
+def _resume_point(result: dict, order: list[int], P: int, pts0: np.ndarray, update_template: bool):
+    """For a resumed run: how many frames of this pass are already done
+    (they are a prefix of `order`) and, from them, every point's search
+    centre and template source -- exactly what the interrupted run had."""
+    filled = result["filled"]
+    done = 0
+    while done < len(order) and filled[order[done]]:
+        done += 1
+    template_frame = np.full(P, -1, dtype=np.int64)
+    template_pos = pts0.copy()
+    search_center = pts0.copy()
+    for k in order[:done]:
+        pts = np.asarray(result["points"][k], dtype=np.float64).reshape(-1, 2)
+        good = (np.asarray(result["status"][k]).reshape(-1) != 0) & np.isfinite(pts).all(axis=1)
+        search_center[good] = pts[good]
+        if update_template:
+            template_frame[good] = k
+            template_pos[good] = pts[good]
+    return done, template_frame, template_pos, search_center
 
 
 def _tracking_worker(job: dict, result: dict, state: dict) -> None:
@@ -507,23 +604,38 @@ def _tracking_worker(job: dict, result: dict, state: dict) -> None:
         must stay in order: frame k starts from frame k-1's result);
       * frames are passed to the workers through shared memory;
       * the next frame is decoded in a helper thread while the current one
-        is being matched;
+        is being matched; for image files job["read_ahead"] (default 1)
+        frames are decoded ahead in that many threads (decoding releases
+        the GIL; a video must be read in order, so it always uses one);
       * the number of processes is AUTO-TUNED on the first frames: 1, 2,
         4, ... processes are tried on one frame each, stopping when it gets
         slower, and the fastest count is used for the rest of the run.
     state["info"] carries what the Run panel shows (processes, timings).
+    job["max_processes"] (optional) caps the worker-process count, e.g. when
+    several sequences are tracked at the same time.
+
+    Unreachable files (drive unplugged, network down) are waited for, see
+    _read_or_wait; tracking continues where it was when they are back.
+
+    job["resume"] = True continues an interrupted run: `result` already
+    holds the frames done before (result["filled"]); every pass skips its
+    done frames and restarts from the state they imply (_resume_point).
     """
+    from collections import deque
+
     from node_editor import mesh_track_parallel as mtp
 
     REF = -1                               # frame-cache key of the reference frame
     info = state["info"]
     frames: dict = {}                      # template-source key (REF or result index) -> SharedFrame
     matcher = None
-    prefetch = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mtt-read")
+    prefetch = None
     try:
         # source: FrameSource (image files or a video); seq[k] = the source's
         # frame index of result row k.
         source, seq = job["source"], job["seq"]
+        read_ahead = max(1, int(job.get("read_ahead") or 1)) if getattr(source, "reader", None) is None else 1
+        prefetch = ThreadPoolExecutor(max_workers=read_ahead, thread_name_prefix="mtt-read")
         cfg, update_template = job["cfg"], job["update_template"]
         S = len(seq)
         ref_index = job["ref_index"]
@@ -539,7 +651,9 @@ def _tracking_worker(job: dict, result: dict, state: dict) -> None:
             source.prepare(seq[0], hi, cancelled=state["cancel"].is_set, progress=_progress)
             if state["cancel"].is_set():
                 return
-        gray_ref = source.read_gray(job["ref_seq"])
+        gray_ref, _t = _read_or_wait(source, job["ref_seq"], state)
+        if state["cancel"].is_set():
+            return
         if gray_ref is None:
             raise RuntimeError(f"cannot read the reference frame: {source.name(job['ref_seq'])}")
         mesh_pts = job["mesh_pts"]
@@ -547,16 +661,17 @@ def _tracking_worker(job: dict, result: dict, state: dict) -> None:
         P = M * N
         pts0 = np.ascontiguousarray(mesh_pts.reshape(-1, 2), dtype=np.float64)
 
+        resume = bool(job.get("resume"))
         if ref_index is not None:          # the reference frame's result IS the mesh
             result["points"][ref_index] = mesh_pts
             result["status"][ref_index] = 1
             result["confidence"][ref_index] = 1.0
             result["filled"][ref_index] = True
-            state["done"] = 1
+        state["done"] = int(np.count_nonzero(result["filled"]))
 
         candidates = mtp.candidate_counts(P, job.get("max_processes") or mtp.max_processes())
         info.update(points=P, image=f"{gray_ref.shape[1]} x {gray_ref.shape[0]}", cpus=os.cpu_count(),
-                    candidates=candidates, tune={}, processes=candidates[0],
+                    candidates=candidates, tune={}, processes=candidates[0], read_ahead=read_ahead,
                     phase="starting worker processes" if len(candidates) > 1 else "running")
         matcher = mtp.ParallelMatcher(max(candidates))
         matcher.warm_up()
@@ -584,15 +699,36 @@ def _tracking_worker(job: dict, result: dict, state: dict) -> None:
             template_frame = np.full(P, REF, dtype=np.int64)
             template_pos = pts0.copy()
             search_center = pts0.copy()
+            if resume:
+                n_done, template_frame, template_pos, search_center = _resume_point(
+                    result, order, P, pts0, update_template)
+                if n_done >= len(order):
+                    continue                    # this pass was finished before
+                order = order[n_done:]
+                for key in set(int(v) for v in template_frame) - {REF}:     # template sources
+                    g, _t = _read_or_wait(source, seq[key], state)
+                    if g is None:               # cancelled, or that frame went bad: use the reference
+                        if state["cancel"].is_set():
+                            break
+                        lost = template_frame == key
+                        template_frame[lost], template_pos[lost] = REF, pts0[lost]
+                        continue
+                    frames[key] = mtp.SharedFrame(g)
+                if state["cancel"].is_set():
+                    break
 
-            pending = prefetch.submit(source.read_gray_timed, seq[order[0]])
+            pending = deque(prefetch.submit(source.read_gray_timed, seq[order[j]])
+                            for j in range(min(read_ahead, len(order))))
             for pos, k in enumerate(order):
                 if state["cancel"].is_set():
                     break
                 t_frame = time.perf_counter()
-                gray, t_read = pending.result()
-                pending = (prefetch.submit(source.read_gray_timed, seq[order[pos + 1]])
-                           if pos + 1 < len(order) else None)
+                gray, t_read = _read_or_wait(source, seq[k], state, pending.popleft().result())
+                if state["cancel"].is_set():
+                    break
+                ahead = pos + 1 + len(pending)
+                if ahead < len(order):
+                    pending.append(prefetch.submit(source.read_gray_timed, seq[order[ahead]]))
                 if gray is None:            # one bad frame must not kill a long run
                     state["bad_frames"] += 1
                     result["filled"][k] = True
@@ -657,18 +793,65 @@ def _tracking_worker(job: dict, result: dict, state: dict) -> None:
                     times[key].append(value)
                     info[f"avg_{key}_ms"] = 1000.0 * float(np.mean(times[key][-20:]))   # last 20 frames
                 info["last_total_ms"] = 1000.0 * times["total"][-1]
-            if pending is not None:
-                pending.cancel()
+            for fut in pending:
+                fut.cancel()
     except Exception as e:              # reported to the UI thread by the poller
         state["error"] = f"{type(e).__name__}: {e}"
     finally:
-        prefetch.shutdown(wait=True, cancel_futures=True)
+        if prefetch is not None:
+            prefetch.shutdown(wait=True, cancel_futures=True)
         if matcher is not None:
             matcher.shutdown()
         for f in frames.values():
             f.release()
         info["phase"] = "finished"
         state["finished"] = True
+
+
+def waiting_text(st: dict) -> str:
+    """'Waiting for file ...' while the run waits for an unreachable file, else ''."""
+    w = (st.get("info") or {}).get("waiting")
+    if not w:
+        return ""
+    s = max(0, int(time.time() - w["since"]))
+    return (f"Waiting for {os.path.basename(w['file'])} (frame {w['frame']}): the file cannot be read since "
+            f"{s // 60:d}:{s % 60:02d}. Reconnect the drive / network -- tracking goes on by itself; Stop ends it.")
+
+
+def tracking_details_text(st: dict) -> str:
+    """Text of a 'Tracking details' box for a _tracking_worker state (also
+    used by the Multi-Camera Sync node)."""
+    info = st.get("info") or {}
+    lines = [f"Status     : {info.get('phase', '-')}"]
+    if info.get("waiting"):
+        lines.append(f"Waiting for: {info['waiting']['file']}")
+    if st.get("waits"):
+        lines.append(f"File waits : {st['waits']} (files that were unreachable for a while)")
+    if "points" in info:
+        n = info.get("processes", 1)
+        lines.append(f"Processes  : {n} (of {info.get('cpus', '?')} CPUs)"
+                     + ("  -- trying counts" if info.get("phase") == "auto-tuning" else ""))
+        lines.append(f"Points     : {info['points']} per frame, ~{-(-info['points'] // max(1, n))} per process")
+        lines.append(f"Image      : {info.get('image', '?')} px")
+        if info.get("read_ahead", 1) > 1:
+            lines.append(f"Read-ahead : {info['read_ahead']} images decoded in parallel threads")
+        tune = info.get("tune") or {}
+        if tune:
+            best = min(tune, key=tune.get)
+            lines.append("Auto-tune  : " + ", ".join(
+                f"{k}p {v * 1000:.0f} ms" + ("*" if k == best and info.get("phase") != "auto-tuning" else "")
+                for k, v in sorted(tune.items())))
+        if "avg_total_ms" in info:
+            # total = wall-clock time per frame step. imread runs in the
+            # read-ahead thread while the previous frame is being matched,
+            # so total can be less than imread + tm.
+            fps = 1000.0 / info["avg_total_ms"] if info["avg_total_ms"] > 0 else 0.0
+            lines.append(f"Per frame  : {info['avg_total_ms']:.0f} ms matching "
+                         f"({info['avg_read_ms']:.0f} ms imread, {info['avg_tm_ms']:.0f} ms tm) "
+                         f"(last {info['last_total_ms']:.0f} ms), {fps:.1f} frames/s")
+    lines.append(f"Frames     : {st['done']}/{st['total']}"
+                 + (f", {st['bad_frames']} unreadable" if st.get("bad_frames") else ""))
+    return "\n".join(lines)
 
 
 # ══ Node ══════════════════════════════════════════════════════════════════
@@ -2814,6 +2997,10 @@ class MeshTemplateTrackNode(BaseNode):
             elapsed = time.time() - st["t0"]
             eta = "estimating ..." if done <= 1 else self._fmt_time(elapsed * (total - done) / (done - 1))
             phase = str((st.get("info") or {}).get("phase", ""))
+            wait = waiting_text(st)
+            if wait:
+                self._progress_var.set(wait)
+                return self._set_run_info(self._run_info_lines(st))
             if phase.startswith("reading the video"):    # before the first tracked frame
                 self._progress_var.set(f"{phase[0].upper()}{phase[1:]}   "
                                        f"elapsed {self._fmt_time(elapsed)}")
@@ -2826,31 +3013,7 @@ class MeshTemplateTrackNode(BaseNode):
 
     def _run_info_lines(self, st: dict) -> str:
         """Text for the read-only 'Tracking details' box."""
-        info = st.get("info") or {}
-        lines = [f"Status     : {info.get('phase', '-')}"]
-        if "points" in info:
-            n = info.get("processes", 1)
-            lines.append(f"Processes  : {n} (of {info.get('cpus', '?')} CPUs)"
-                         + ("  -- trying counts" if info.get("phase") == "auto-tuning" else ""))
-            lines.append(f"Points     : {info['points']} per frame, ~{-(-info['points'] // max(1, n))} per process")
-            lines.append(f"Image      : {info.get('image', '?')} px")
-            tune = info.get("tune") or {}
-            if tune:
-                best = min(tune, key=tune.get)
-                lines.append("Auto-tune  : " + ", ".join(
-                    f"{k}p {v * 1000:.0f} ms" + ("*" if k == best and info.get("phase") != "auto-tuning" else "")
-                    for k, v in sorted(tune.items())))
-            if "avg_total_ms" in info:
-                # total = wall-clock time per frame step. imread runs in the
-                # read-ahead thread while the previous frame is being matched,
-                # so total can be less than imread + tm.
-                fps = 1000.0 / info["avg_total_ms"] if info["avg_total_ms"] > 0 else 0.0
-                lines.append(f"Per frame  : {info['avg_total_ms']:.0f} ms matching "
-                             f"({info['avg_read_ms']:.0f} ms imread, {info['avg_tm_ms']:.0f} ms tm) "
-                             f"(last {info['last_total_ms']:.0f} ms), {fps:.1f} frames/s")
-        lines.append(f"Frames     : {st['done']}/{st['total']}"
-                     + (f", {st['bad_frames']} unreadable" if st.get("bad_frames") else ""))
-        return "\n".join(lines)
+        return tracking_details_text(st)
 
     def _set_run_info(self, text: str) -> None:
         self._run_info_last = text

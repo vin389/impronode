@@ -122,6 +122,9 @@ class NodeEditorApp:
         self._hover_link_candidate: tuple | None = None
         self._hover_after_id: str | None = None
         self._canvas_pan: dict = {"active": False, "x": 0, "y": 0, "moved": False}
+        # Left-button drag on empty canvas (or on a link line) pans the canvas;
+        # a left click there without dragging clears the selection.
+        self._left_pan: dict = {"active": False, "x": 0, "y": 0, "moved": False, "clear": False}
 
         root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -778,6 +781,7 @@ class NodeEditorApp:
                               params: dict, node_name: str | None = None) -> BaseNode:
         self._node_counter = max(self._node_counter, self._node_index_from_id(node_id) + 1)
 
+        create_start = time.perf_counter()
         node = cls(node_id, self.canvas)
         node._editor = self
         node.x = x
@@ -806,12 +810,7 @@ class NodeEditorApp:
         except Exception as e:
             messagebox.showwarning("Load Warning", f"Node '{node_id}' params could not be fully restored: {e}")
         finally:
-            if getattr(self, "_project_progress_start", None) is not None and cls.NODE_TYPE in {
-                "array_viewer", "array_accumulator",
-            }:
-                self._project_node_load_starts[node_id] = (
-                    time.perf_counter() - node_restore_start
-                )
+            restore_s = time.perf_counter() - node_restore_start
 
         # Start STREAMING nodes immediately after creation
         if node.EXECUTION_MODE == ExecutionMode.STREAMING:
@@ -820,7 +819,65 @@ class NodeEditorApp:
             # Start polling
             self.engine._on_streaming_output(node_id, {})
 
+        timing = getattr(self, "_project_timing", None)
+        if timing is not None and timing["op"] == "load" and getattr(self, "_project_progress_start", None) is not None:
+            total = time.perf_counter() - create_start
+            timing["nodes"][node_id] = {"name": self._node_display_name(node), "type": cls.NODE_TYPE,
+                                        "restore": total, "settings": restore_s, "compute": 0.0}
+            self._append_project_progress(
+                f"  restored  {self._timing_label(node)}  {total:7.3f} s   (its settings: {restore_s:.3f} s)")
         return node
+
+    # ── project load / save timing (progress window) ──────────────────
+    def _timing_label(self, node: BaseNode) -> str:
+        return f"{self._node_display_name(node)[:30]:<30} {'(' + node.NODE_TYPE + ', ' + node.node_id + ')':<36}"
+
+    def _timing_mark(self, label: str) -> None:
+        """End of one step of the load / save: its time is the time since the
+        previous mark, so the steps add up to the total exactly."""
+        timing = getattr(self, "_project_timing", None)
+        if timing is None:
+            return
+        now = time.perf_counter()
+        seconds = now - timing["last"]
+        timing["last"] = now
+        timing["phases"].append((label, seconds))
+        self._append_project_progress(f"{label}: {seconds:.3f} s", flush=True)
+
+    def _timing_summary(self, total: float) -> list[str]:
+        """Lines for the end of the progress window: time per phase, the rest,
+        and the slowest nodes."""
+        timing = getattr(self, "_project_timing", None)
+        if timing is None:
+            return []
+        lines = ["", f"Summary ({timing['op']} took {total:.3f} s):"]
+        known = 0.0
+        for label, sec in timing["phases"]:
+            known += sec
+            lines.append(f"  {label:<58} {sec:8.3f} s  {100 * sec / total if total else 0:5.1f} %")
+        rest = max(0.0, total - known)
+        if rest >= 0.0005:
+            lines.append(f"  {'finishing':<58} {rest:8.3f} s  {100 * rest / total if total else 0:5.1f} %")
+        if timing.get("exec_total") is not None:
+            lines.append(f"  (the graph's first run took {timing['exec_total']:.3f} s from start to end; it overlaps "
+                         f"the steps above)")
+        nodes = list(timing["nodes"].items())
+        key = (lambda kv: kv[1]["restore"] + kv[1]["compute"]) if timing["op"] == "load" else (
+            lambda kv: kv[1]["save"])
+        nodes.sort(key=key, reverse=True)
+        slow = [kv for kv in nodes[:8] if key(kv) >= 0.005]
+        if slow:
+            lines.append("Slowest nodes:")
+            for k, (node_id, t) in enumerate(slow, 1):
+                share = 100 * key((node_id, t)) / total if total else 0
+                if timing["op"] == "load":
+                    detail = (f"restore {t['restore']:.3f} s (settings {t['settings']:.3f} s) + compute "
+                              f"{t['compute']:.3f} s")
+                else:
+                    detail = f"settings {t['save']:.3f} s"
+                lines.append(f"  {k}. {t['name'][:30]} ({t['type']}, {node_id}): {detail} = "
+                             f"{key((node_id, t)):.3f} s  ({share:.1f} %)")
+        return lines
 
     @staticmethod
     def _node_index_from_id(node_id: str) -> int:
@@ -1487,9 +1544,12 @@ class NodeEditorApp:
         pin_item = self._find_pin_item_near(cx, cy)
         item = pin_item if pin_item is not None else self._item_at(cx, cy)
         if item is None:
-            self._clear_selection()
+            self._start_left_pan(event, clear_on_click=True)    # empty canvas
             return
         tags = self.canvas.gettags(item)
+        if pin_item is None and self._node_id_from_tags(tags) is None:
+            self._start_left_pan(event, clear_on_click=False)   # e.g. a link line
+            return
 
         if "out_pin" in tags:
             self._start_linking(event, item, tags)
@@ -1548,7 +1608,20 @@ class NodeEditorApp:
                               "node_ids": selected_ids,
                               "ox": cx, "oy": cy}
 
+    def _start_left_pan(self, event, clear_on_click: bool) -> None:
+        self._left_pan = {"active": True, "x": event.x, "y": event.y, "moved": False, "clear": clear_on_click}
+        self.canvas.scan_mark(event.x, event.y)
+
     def _on_canvas_motion(self, event) -> None:
+        if self._left_pan["active"]:
+            lp = self._left_pan
+            if not lp["moved"] and abs(event.x - lp["x"]) + abs(event.y - lp["y"]) <= 3:
+                return                               # still a click, not a drag
+            if not lp["moved"]:
+                lp["moved"] = True
+                self.canvas.configure(cursor="fleur")
+            self.canvas.scan_dragto(event.x, event.y, gain=1)
+            return
         cx, cy = self._event_canvas_xy(event)
         if self._link_edit["drag"] is not None:
             self._drag_link_edit_handle(cx, cy)
@@ -1690,6 +1763,13 @@ class NodeEditorApp:
         self._hover_link_key = None
 
     def _on_canvas_release(self, event) -> None:
+        if self._left_pan["active"]:
+            lp, self._left_pan = self._left_pan, {"active": False, "x": 0, "y": 0, "moved": False, "clear": False}
+            if lp["moved"]:
+                self.canvas.configure(cursor="")
+            elif lp["clear"]:
+                self._clear_selection()                  # a plain click on empty canvas
+            return
         if self._link_edit["drag"] is not None:
             if self._link_edit["moved"]:
                 self._mark_dirty()
@@ -2391,18 +2471,19 @@ class NodeEditorApp:
 
     def _serialize_graph(self) -> tuple[list[dict], list[dict], dict]:
         nodes = []
+        timing = getattr(self, "_project_timing", None)
         for node in self.canvas_nodes.values():
             progress_start = time.perf_counter()
             payload = node.serialize()
             payload["node_name"] = self._node_display_name(node)
             nodes.append(payload)
-            if node.NODE_TYPE in {"array_viewer", "array_accumulator"}:
-                shape = self._array_node_shape(node)
-                self._append_project_progress(
-                    f"Saving node name {self._node_display_name(node)} "
-                    f"(id: {node.node_id}) ... array shape: {shape}. "
-                    f"Completed (took {time.perf_counter() - progress_start:.3f} s)"
-                )
+            took = time.perf_counter() - progress_start
+            if timing is not None and timing["op"] == "save":
+                timing["nodes"][node.node_id] = {"name": self._node_display_name(node), "type": node.NODE_TYPE,
+                                                 "save": took}
+            extra = (f"   array shape: {self._array_node_shape(node)}"
+                     if node.NODE_TYPE in {"array_viewer", "array_accumulator"} else "")
+            self._append_project_progress(f"  settings  {self._timing_label(node)}  {took:7.3f} s{extra}")
 
         links = []
         for key in self.link_items.keys():
@@ -2431,15 +2512,12 @@ class NodeEditorApp:
                                   elapsed: float) -> None:
         if getattr(self, "_project_progress_start", None) is None:
             return
-        if node.NODE_TYPE not in {"array_viewer", "array_accumulator"}:
-            return
-        restore_elapsed = self._project_node_load_starts.pop(node.node_id, 0.0)
-        total_elapsed = restore_elapsed + elapsed
-        self._append_project_progress(
-            f"Loading node name {self._node_display_name(node)} "
-            f"(id: {node.node_id}) ... array shape: {self._array_node_shape(node)}. "
-            f"Completed (took {total_elapsed:.3f} s)"
-        )
+        timing = getattr(self, "_project_timing", None)
+        if timing is not None and node.node_id in timing["nodes"]:
+            timing["nodes"][node.node_id]["compute"] += elapsed
+        extra = (f"   array shape: {self._array_node_shape(node)}"
+                 if node.NODE_TYPE in {"array_viewer", "array_accumulator"} else "")
+        self._append_project_progress(f"  computed  {self._timing_label(node)}  {elapsed:7.3f} s{extra}")
 
     @staticmethod
     def _array_node_shape(node: BaseNode) -> str:
@@ -2499,7 +2577,8 @@ class NodeEditorApp:
         self.engine.node_compute_callback = (
             self._on_project_node_computed if operation == "load" else None
         )
-        self._append_project_progress(f"Starting project {operation}...")
+        self._project_timing = {"op": operation, "phases": [], "nodes": {}, "last": time.perf_counter()}
+        self._append_project_progress(f"Starting project {operation}...", flush=True)
 
     def _close_project_progress(self) -> None:
         button = self._project_progress_close_button
@@ -2512,7 +2591,10 @@ class NodeEditorApp:
         self._project_progress_text = None
         self._project_progress_close_button = None
 
-    def _append_project_progress(self, message: str) -> None:
+    def _append_project_progress(self, message: str, flush: bool = False) -> None:
+        """Add a line. The window is redrawn at most every 0.1 s (or when
+        `flush`): redrawing after every per-node line would itself slow a
+        project with many nodes down."""
         text = getattr(self, "_project_progress_text", None)
         window = getattr(self, "_project_progress_window", None)
         if text is None or window is None or not window.winfo_exists():
@@ -2522,6 +2604,10 @@ class NodeEditorApp:
             text.insert(tk.END, message + "\n")
             text.see(tk.END)
             text.configure(state=tk.DISABLED)
+            now = time.perf_counter()
+            if not flush and now - getattr(self, "_project_progress_drawn", 0.0) < 0.1:
+                return
+            self._project_progress_drawn = now
             window.update_idletasks()
             window.update()
         except tk.TclError:
@@ -2552,12 +2638,21 @@ class NodeEditorApp:
         button = self._project_progress_close_button
         if button is not None and button.winfo_exists():
             button.configure(state=tk.NORMAL)
+        if not failed:
+            for line in self._timing_summary(elapsed):
+                self._append_project_progress(line)
+        self._project_timing = None
         self._append_project_progress(
             (f"{operation.capitalize()} failed after {elapsed:.3f} s."
-             if failed else f"Completed (totally took {elapsed:.3f} s to {operation} this project.)")
+             if failed else f"Completed (totally took {elapsed:.3f} s to {operation} this project.)"),
+            flush=True,
         )
 
     def _on_project_load_execution_complete(self) -> None:
+        timing = getattr(self, "_project_timing", None)
+        if timing is not None and timing.get("exec_start") is not None:
+            timing["exec_total"] = time.perf_counter() - timing.pop("exec_start")
+            self._timing_mark("first run of the graph: waiting for background nodes")
         self._project_load_execution_done = True
         self._finish_project_load_if_ready()
 
@@ -2568,6 +2663,11 @@ class NodeEditorApp:
     def _load_graph(self, nodes_data: list[dict], links_data: list[dict]) -> list[str]:
         self._clear_graph()
         issues: list[str] = []
+        timing = getattr(self, "_project_timing", None)
+        if timing is not None:
+            self._timing_mark("removing the nodes of the previous project")
+            self._append_project_progress(f"Creating {len(nodes_data)} nodes and restoring their settings ...",
+                                          flush=True)
 
         for n in nodes_data:
             node_type = str(n.get("node_type", ""))
@@ -2585,6 +2685,8 @@ class NodeEditorApp:
             node_name = str(n.get("node_name", "") or "")
             self._create_node_instance(cls, node_id, x, y, width, height, params, node_name=node_name)
 
+        if timing is not None:
+            self._timing_mark(f"creating {len(self.canvas_nodes)} nodes + restoring their settings")
         for lk in links_data:
             # trigger=False: restoring N links would otherwise recompute the
             # downstream subgraph N times (once per add_link call) before the
@@ -2618,9 +2720,15 @@ class NodeEditorApp:
                     f"{lk.get('dst_node', '')}.{lk.get('dst_pin', '')}."
                 )
 
+        if timing is not None:
+            self._timing_mark(f"restoring {len(links_data)} links")
+            self._append_project_progress("Computing every node once (the graph's first run) ...", flush=True)
+            timing["exec_start"] = time.perf_counter()
         if getattr(self, "_project_progress_start", None) is not None:
             self.engine.execution_complete_callback = self._on_project_load_execution_complete
         self.engine.trigger_all()
+        if timing is not None and getattr(self, "_project_timing", None) is timing and timing.get("exec_start"):
+            self._timing_mark("first run of the graph: nodes computed right away")
         return issues
 
     def _show_load_report(self, issues: list[str]) -> None:
@@ -2760,24 +2868,27 @@ class NodeEditorApp:
 
             self._open_project_progress("load")
             try:
-                t0 = time.perf_counter()
                 nodes, links, meta = load_project(selected_path)
-                self._append_project_progress(f"Project file read in {time.perf_counter() - t0:.2f} s.")
+                self._timing_mark("reading the project file")
                 self._suspend_dirty = True
                 project_data.begin_load(meta.pop("data", None) if isinstance(meta, dict) else None)
                 try:
                     self._set_project_path(selected_path)
                     canvas_size_issue = self._restore_canvas_size(meta)
+                    self._timing_mark("setting the project folder and the canvas size")
                     issues = self._load_graph(nodes, links)
                 finally:
                     project_data.end_load()
                     self._suspend_dirty = False
                 self._set_clean()
                 self._remember_recent_project(selected_path)
+                self._timing_mark("updating the window title and the recent projects")
                 if canvas_size_issue:
                     issues.append(canvas_size_issue)
                 issues.extend(list(meta.get("load_issues", [])) if isinstance(meta, dict) else [])
-                self._show_load_report(issues)
+                if issues:
+                    self._show_load_report(issues)
+                    self._timing_mark("Load Report window open (until you closed it)")
                 if not self.canvas_nodes:
                     # Nothing to execute, so no execution-complete callback
                     # may ever arrive; do not wait for one.
@@ -2805,18 +2916,15 @@ class NodeEditorApp:
         try:
             self._open_project_progress("save")
             project_data.begin_save()
-            t0 = time.perf_counter()
             try:
                 nodes, links, meta = self._serialize_graph()
             finally:
                 data = project_data.end_save()
-            t1 = time.perf_counter()
-            save_project(self._project_path, nodes, links, meta, data=data)
             size = sum(len(v) for v in data.values())
-            self._append_project_progress(
-                f"Node settings collected in {t1 - t0:.2f} s"
-                + (f" ({len(data)} data item(s), {size / 1e6:.1f} MB as text)" if data else "")
-                + f"; project file written in {time.perf_counter() - t1:.2f} s.")
+            self._timing_mark(f"collecting the settings of {len(nodes)} nodes (arrays encoded)"
+                              + (f", {len(data)} data item(s) {size / 1e6:.1f} MB" if data else ""))
+            save_project(self._project_path, nodes, links, meta, data=data)
+            self._timing_mark("writing the project file")
             self._set_clean()
             self._remember_recent_project(self._project_path)
             self._finish_project_progress("save")

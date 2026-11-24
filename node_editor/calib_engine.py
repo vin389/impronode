@@ -77,12 +77,17 @@ def parse_object_cell(text) -> tuple[float, bool, float | None]:
     """'12.5' -> (12.5, False, None); '?' -> (nan, True, None);
     '?=40' -> (nan, True, 40.0). Raises ValueError for anything else."""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
+        if not math.isfinite(float(text)):
+            raise ValueError(f"'{text}' is not a coordinate: use '?' for an unknown one")
         return float(text), False, None
     s = str(text).strip()
     m = _CELL_RE.fullmatch(s)
     if m:
         return math.nan, True, (float(m.group(1)) if m.group(1) else None)
-    return float(s), False, None
+    v = float(s)
+    if not math.isfinite(v):          # 'nan' / 'inf' (e.g. pasted from numpy) is not a coordinate
+        raise ValueError(f"'{s}' is not a coordinate: use '?' for an unknown one")
+    return v, False, None
 
 
 # ── problem description ───────────────────────────────────────────────────
@@ -225,31 +230,92 @@ def line_geometry(img_pts, K, D, n_curve: int = 60) -> dict:
             "residual": ((norm - c) @ nrm) * f}
 
 
-def project_grid(xs, ys, zs, rvec, tvec, K, D, samples: int = 24) -> list:
-    """Polylines (image pixels) of a 3D grid: lines along x for every (y, z),
-    along y for every (x, z) and along z for every (x, y), each densified
-    so the distortion curves it correctly. Lines with a point behind the
-    camera are dropped."""
+def grid_segments(xs, ys, zs) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The straight 3D lines of a grid, as (start, end) points in its own
+    (object / board) coordinates: lines along x for every (y, z), along y for
+    every (x, z) and along z for every (x, y), each from the smallest to the
+    largest value of its axis."""
     xs, ys, zs = (np.atleast_1d(np.asarray(a, dtype=np.float64)) for a in (xs, ys, zs))
-    R, _ = cv2.Rodrigues(np.asarray(rvec, float))
-    t = np.asarray(tvec, float).reshape(3)
     out = []
-
-    def add(a, b):
-        seg = np.linspace(0.0, 1.0, samples)[:, None] * (b - a) + a
-        if np.all((seg @ R.T + t)[:, 2] > 1e-9):
-            out.append(project(seg, rvec, tvec, K, D))
     for axis, (u, v, w) in enumerate(((xs, ys, zs), (ys, xs, zs), (zs, xs, ys))):
         if len(u) < 2:
             continue
+        others = [i for i in range(3) if i != axis]
         for p in v:
             for q in w:
                 a, b = np.zeros(3), np.zeros(3)
                 a[axis], b[axis] = u.min(), u.max()
-                others = [i for i in range(3) if i != axis]
                 a[others[0]] = b[others[0]] = p
                 a[others[1]] = b[others[1]] = q
-                add(a, b)
+                out.append((a, b))
+    return out
+
+
+def _view_bounds(size, K, D, margin: float = 0.25):
+    """(xmin, xmax, ymin, ymax) of the undistorted normalised coordinates
+    seen by an image of size (w, h): the image border undistorted, widened by
+    margin x its span on each side."""
+    w, h = size
+    t = np.linspace(0.0, 1.0, 33)
+    xs, ys = t * w - 0.5, t * h - 0.5
+    border = np.vstack([np.c_[xs, np.full_like(xs, -0.5)], np.c_[xs, np.full_like(xs, h - 0.5)],
+                        np.c_[np.full_like(ys, -0.5), ys], np.c_[np.full_like(ys, w - 0.5), ys]])
+    n = undistort_normalized(border, K, D)
+    n = n[np.all(np.isfinite(n), axis=1)]
+    if len(n) < 4:
+        return None
+    (x0, y0), (x1, y1) = n.min(axis=0), n.max(axis=0)
+    mx, my = margin * (x1 - x0), margin * (y1 - y0)
+    return x0 - mx, x1 + mx, y0 - my, y1 + my
+
+
+def clip_line_to_view(pa, pb, bounds=None, z_min: float = 1e-9):
+    """Clip the camera-frame 3D segment pa -> pb to the part in front of the
+    camera (z > z_min) and, with bounds (xmin, xmax, ymin, ymax), inside the
+    viewing pyramid xmin <= x / z <= xmax, ymin <= y / z <= ymax. Each
+    condition is linear in the line parameter s (p(s) = pa + s (pb - pa)),
+    so the result is one interval: (s0, s1), or None when nothing is left."""
+    pa, pb = np.asarray(pa, float), np.asarray(pb, float)
+    d = pb - pa
+    cons = [(pa[2] - z_min, d[2])]                       # c0 + s c1 >= 0
+    if bounds is not None:
+        x0, x1, y0, y1 = bounds
+        cons += [(x1 * pa[2] - pa[0], x1 * d[2] - d[0]), (pa[0] - x0 * pa[2], d[0] - x0 * d[2]),
+                 (y1 * pa[2] - pa[1], y1 * d[2] - d[1]), (pa[1] - y0 * pa[2], d[1] - y0 * d[2])]
+    s0, s1 = 0.0, 1.0
+    for c0, c1 in cons:
+        if abs(c1) < 1e-15:
+            if c0 < 0:
+                return None
+        elif c1 > 0:
+            s0 = max(s0, -c0 / c1)
+        else:
+            s1 = min(s1, -c0 / c1)
+    return (s0, s1) if s1 > s0 else None
+
+
+def project_grid(xs, ys, zs, rvec, tvec, K, D, samples: int = 24, size=None) -> list:
+    """Polylines (image pixels) of a 3D grid (the lines of grid_segments),
+    each densified so the distortion curves it correctly.
+
+    Each straight line is first clipped (clip_line_to_view) to the part in
+    front of the camera and -- with the image size -- inside the viewing
+    pyramid of the image widened by 25 %; only that part is densified and
+    projected. So a long line that passes behind the camera, or far out of
+    the view, still shows its visible part, the samples are spent where the
+    line is seen, and the distortion model is not evaluated far outside the
+    calibrated field (where it folds back)."""
+    R, _ = cv2.Rodrigues(np.asarray(rvec, float))
+    t = np.asarray(tvec, float).reshape(3)
+    bounds = _view_bounds(size, K, D) if size is not None else None
+    out = []
+    for a, b in grid_segments(xs, ys, zs):
+        ca, cb = R @ a + t, R @ b + t
+        iv = clip_line_to_view(ca, cb, bounds)
+        if iv is None:
+            continue
+        seg = np.linspace(iv[0], iv[1], samples)[:, None] * (b - a) + a
+        out.append(project(seg, rvec, tvec, K, D))
     return out
 
 
@@ -467,6 +533,24 @@ def initial_poses(prob: Problem, K, D) -> list:
     return poses
 
 
+def closest_unknowns(prob: Problem, K, D, poses) -> dict:
+    """Every '?' coordinate set to the value whose projection is closest to
+    its image point, for the given camera and poses (exact; also used for
+    '?' points whose weight is 0 -- they do not take part in the solve but
+    still get a value and an error)."""
+    vals = {}
+    for vi, v in enumerate(prob.views):
+        if v.kind != "points":
+            continue
+        R, _ = cv2.Rodrigues(np.asarray(poses[vi][0], float))
+        t = np.asarray(poses[vi][1], float).reshape(3)
+        for i, a in enumerate(unknown_axes(v.obj)):
+            if isinstance(a, int):
+                vals[(vi, i)] = solve_unknown_closest(
+                    np.asarray(v.obj[i], float), a, np.asarray(v.img, float).reshape(-1, 2)[i], R, t, K, D)
+    return vals
+
+
 def initial_unknowns(prob: Problem, K, D, poses) -> dict:
     vals = {}
     for vi, v in enumerate(prob.views):
@@ -654,9 +738,13 @@ def _points_view_reasons(view: View, prob: Problem) -> list:
     """Why the points view needs the least-squares solver (empty = OpenCV)."""
     reasons = []
     axes = unknown_axes(view.obj)
-    if any(isinstance(a, int) for a in axes):
+    # '?' points and lines need the least-squares solver only when they take
+    # part: with their weight 0 they add nothing to the cost and are ignored
+    # (rows with weight 0 are not in the view at all).
+    if prob.weights.get("unknown", 1.0) > 0 and any(isinstance(a, int) for a in axes):
         reasons.append("'?' unknown coordinates in the Points table")
-    if any(len(ln) >= 3 for ln in view.lines):
+    line_w = view.line_weights if view.line_weights is not None else [1.0] * len(view.lines)
+    if prob.weights.get("line", 1.0) > 0 and any(len(ln) >= 3 and w > 0 for ln, w in zip(view.lines, line_w)):
         reasons.append("straight lines in the Points table")
     known = np.array([a is None for a in axes], dtype=bool)
     w = np.ones(len(axes)) if view.weights is None else np.asarray(view.weights, float)
@@ -808,9 +896,11 @@ def _run_opencv(plan: dict, route: dict) -> dict | None:
     if route["points"] == "opencv" or not has_pts:              # one calibrateCamera with every view
         K, D, poses, report = calibrate_opencv(prob, views, user, has_pts)
         _check_cancel(cancel)
-        r = evaluate(prob, K, D, poses, {}, t0)
+        unk = closest_unknowns(prob, K, D, poses)                # '?' points with weight 0
+        r = evaluate(prob, K, D, poses, unk, t0)
         if has_pts:
             out["points_pose"] = (r.rvecs[0], r.tvecs[0])
+            out["unknowns"] = {k: v for (vi, k), v in unk.items() if vi == 0}
         for j, v in enumerate(cbv):
             out["cb_poses"][v.name] = (r.rvecs[j + has_pts], r.tvecs[j + has_pts])
         rms = r.rms.get("all", math.nan)
@@ -832,7 +922,10 @@ def _run_opencv(plan: dict, route: dict) -> dict | None:
             if not ok:
                 raise ValueError("cv2.solvePnP could not find the pose of the points image")
             rv, tv = cv2.solvePnPRefineLM(obj, img, r1.K, r1.D, rv, tv)
-            r2 = evaluate(pprob, r1.K, r1.D, [(rv.reshape(3), tv.reshape(3))], {}, t0)
+            ppose = [(rv.reshape(3), tv.reshape(3))]
+            unk = closest_unknowns(pprob, r1.K, r1.D, ppose)     # '?' points with weight 0
+            r2 = evaluate(pprob, r1.K, r1.D, ppose, unk, t0)
+            out["unknowns"] = {k: v for (vi, k), v in unk.items() if vi == 0}
             report.append(f"points image pose: cv2.solvePnP, RMS {r2.rms.get('all', math.nan):.4f} px")
         else:
             r2 = solve(pprob, cancel)

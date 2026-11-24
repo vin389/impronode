@@ -106,6 +106,8 @@ def test_solver_line_cancel_runs_columns_and_no_image_jump(tmp_path, monkeypatch
         node._show_board(None)                                    # 'Points image'
         node.rows.append(new_row(node._new_id(), "P1", X="0", Y="0", Z="0"))
         node._sheet.select([0])
+        node._click_var.set(True)                                 # 'Click in image' is off by default
+        node._ask_edit_var.set(False)                             # ... and changes are confirmed by default
         node._on_image_click(100.0, 120.0, None)
         _settle(root, 0.3)
         assert node._show is None
@@ -121,4 +123,56 @@ def test_solver_line_cancel_runs_columns_and_no_image_jump(tmp_path, monkeypatch
         assert tooltip._load_enabled() is True
     finally:
         tooltip.set_tooltips_enabled(True)
+        root.destroy()
+
+
+def test_grids_are_drawn_in_the_3d_view(tmp_path, monkeypatch):
+    from node_editor.nodes.camera_calibration_node import GRID_COLORS
+    monkeypatch.setattr(tooltip, "_SETTINGS", tmp_path / "settings.json")
+    gc.collect()
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        node = _node_with_boards(root, tmp_path)
+        _settle(root)
+        node._solve_sync()
+        assert node._res is not None
+        node._grids = [{"on": True, "name": "G1", "xs": "0:1:4", "ys": "0:1:3", "zs": "0", "frame": "board",
+                        "color": "yellow"}]
+        node._build_grid_rows()
+        color = GRID_COLORS["yellow"]
+
+        def grid_lines():
+            scene, _msg = node._scene_3d()
+            return [it for it in scene if it[0] == "line" and it[2] == color]
+
+        node._v3_mode_var.set("board frame (all boards)")
+        lines = grid_lines()
+        assert len(lines) == 4 + 5                         # 4 lines along X (one per y), 5 along Y
+        ends = {tuple(np.round(np.vstack(it[1]).ravel(), 6)) for it in lines}
+        assert (0.0, 0.0, 0.0, 4.0, 0.0, 0.0) in ends      # board coordinates, as in the Image view
+
+        # camera frame: on the board shown in the Image view, moved by its pose
+        path = node._cb["cands"][1]["path"]
+        node._show = path
+        node._v3_mode_var.set("camera frame")
+        lines = grid_lines()
+        assert len(lines) == 9
+        R, _ = cv2.Rodrigues(np.asarray(node._res["cb_poses"][path][0], float))
+        t = np.asarray(node._res["cb_poses"][path][1], float)
+        M = np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
+        want = (np.array([0.0, 0, 0]) @ R.T + t) @ M.T
+        assert any(np.allclose(it[1][0], want) for it in lines)
+
+        # 'points' grids are not drawn with the boards; unchecked grids and 'show grids' off: nothing
+        node._grids[0]["frame"] = "points"
+        assert grid_lines() == []
+        node._grids[0]["frame"] = "board"
+        node._grids[0]["on"] = False
+        assert grid_lines() == []
+        node._grids[0]["on"] = True
+        node._grids_on_var.set(False)
+        assert grid_lines() == []
+        node.close_inspector()
+    finally:
         root.destroy()

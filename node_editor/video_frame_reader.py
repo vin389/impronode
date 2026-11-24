@@ -34,6 +34,7 @@ thread-safe). Frames are returned as RGB uint8 (this framework's convention).
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from collections import OrderedDict
 
@@ -202,9 +203,17 @@ class VideoFrameReader:
 
     def _reached_end(self) -> None:
         """In-order decoding stopped at frame self._next: that is the real
-        frame count (the container's number can be wrong)."""
-        if self.frame_count is None:
+        frame count (the container's number can be wrong) -- unless the file
+        has become unreachable (drive unplugged, network down): that is not
+        the end, and recover() continues once the file is back."""
+        if self.frame_count is None and os.path.isfile(self.path):
             self.frame_count = self._next
+
+    def recover(self) -> None:
+        """Re-open the file after it was unreachable (the old handle is dead)."""
+        with self._lock:
+            self._cache.clear()
+            self._reopen()
 
     def _verified(self, k: int, frame) -> bool:
         if self._fingerprints is not None:

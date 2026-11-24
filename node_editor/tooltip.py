@@ -255,6 +255,7 @@ class Tooltip:
     def __init__(self, widget, text: str, delay_ms: int = 500, name: str = ""):
         self._widget, self._delay = widget, delay_ms
         self.name = name
+        self.text = text                                 # as given (unwrapped)
         self._text = self._wrap(text)
         self._after = None
         self._tip = None
@@ -269,6 +270,7 @@ class Tooltip:
                          for par in text.split("\n"))
 
     def set_text(self, text: str) -> None:
+        self.text = text
         self._text = self._wrap(text)
 
     def _schedule(self, _e=None):

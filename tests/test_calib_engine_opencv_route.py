@@ -135,3 +135,71 @@ def test_cancel_stops_the_least_squares_solver():
     plan = dict(plan_for([points_view(unknown=True)] + board_views(n=4), True, fixed={"k3"}), cancel=cancel)
     with pytest.raises(ce.Cancelled):
         ce.run_plan(plan)
+
+
+def _weights(**kw):
+    w = {"point": 1.0, "unknown": 1.0, "line": 1.0, "chessboard": 1.0}
+    w.update(kw)
+    return w
+
+
+def _with_line(view):
+    pts = np.asarray(view.img, float)[:4]
+    return ce.View(view.name, kind="points", obj=view.obj, img=view.img, weights=view.weights,
+                   lines=[pts], line_weights=[1.0])
+
+
+@pytest.mark.parametrize("mode", ["joint", "two_step"])
+def test_unknowns_and_lines_with_weight_zero_do_not_need_least_squares(mode):
+    boards = board_views()
+
+    def make(**w):
+        pv = _with_line(points_view(unknown=True))
+        return plan_for([pv] + [ce.View(v.name, kind=v.kind, obj=v.obj, img=v.img) for v in boards], True,
+                        fixed={"k3"}, mode=mode, weights=_weights(**w))
+
+    for w in ({"unknown": 0.0, "line": 0.0},):
+        route = ce.solver_route(make(**w))
+        assert route["reasons"] == [], route
+        a = ce.run_plan(make(**w))
+        b = ce.run_plan(dict(make(**w), force_lsq=True))
+        assert a["nfev"] == 0
+        assert np.allclose(np.asarray(a["K"]), np.asarray(b["K"]), rtol=2e-4, atol=0.2)
+        # the '?' point still gets a value: the true Z of point 0 (the data has 0.2 px noise)
+        truth = points_view().obj[0, 2]
+        assert 0 in a["unknowns"] and abs(a["unknowns"][0] - truth) < 5.0
+    # weight > 0: the least-squares solver is needed again
+    r = ce.solver_route(make(unknown=1.0, line=0.0))
+    assert any("'?'" in x for x in r["reasons"]) and not any("lines" in x for x in r["reasons"])
+    r = ce.solver_route(make(unknown=0.0, line=0.5))
+    assert any("lines" in x for x in r["reasons"]) and not any("'?'" in x for x in r["reasons"])
+
+
+def test_points_only_with_unknown_weight_zero_uses_opencv():
+    def make():
+        return plan_for([points_view(unknown=True)], True, fixed={"k2", "k3", "p1", "p2"}, fix_aspect=True,
+                        weights=_weights(unknown=0.0))
+    assert ce.solver_route(make())["points"] == "opencv"
+    a = ce.run_plan(make())
+    assert 0 in a["unknowns"] and np.isfinite(a["unknowns"][0])
+
+
+def test_project_grid_keeps_visible_part_of_line_through_camera_plane():
+    """A grid line that passes behind the camera still draws its visible
+    part (it used to be dropped whole)."""
+    import cv2
+    from node_editor import calib_engine as ce
+    from node_editor.nodes.camera_calibration_node import visible_runs
+    K = np.array([[800.0, 0, 320], [0, 800, 240], [0, 0, 1]])
+    D = np.zeros(5)
+    rvec, tvec = np.zeros(3), np.zeros(3)
+    # line along z from z=-1000 (behind) to z=+1000 (in front), through the view
+    lines = ce.project_grid([10.0], [5.0], [-1000.0, 1000.0], rvec, tvec, K, D, size=(640, 480))
+    assert len(lines) == 1
+    runs = visible_runs(lines[0], (640, 480))
+    assert runs and sum(len(r) for r in runs) >= 2
+    # a line entirely behind the camera is not drawn
+    assert ce.project_grid([10.0], [5.0], [-1000.0, -10.0], rvec, tvec, K, D, size=(640, 480)) == []
+    # clip interval: z from -1 to 1 -> front half
+    s0, s1 = ce.clip_line_to_view([0, 0, -1.0], [0, 0, 1.0])
+    assert abs(s0 - 0.5) < 1e-6 and s1 == 1.0

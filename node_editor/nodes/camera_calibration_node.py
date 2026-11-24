@@ -29,7 +29,7 @@ import os
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import cv2
 import numpy as np
@@ -42,13 +42,20 @@ from node_editor.calib_engine import merge_initial, run_plan
 from node_editor.base_node import BaseNode
 from node_editor.execution import ExecutionMode
 from node_editor.chessboard_detect import (
-    _detect_worker, _read_rgb, rank_calibration_images, take_ranked_images)
+    _detect_worker, _read_rgb, expand_videos, frame_path, is_video_file, rank_calibration_images,
+    split_frame_path, take_ranked_images, ui_video_reader)
+from node_editor.recent_dirs import remember_dir
+from node_editor.video_frame_dialog import ask_video_frame
+from node_editor.video_frame_reader import VIDEO_EXTS
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
 from node_editor.tooltip import add_tooltip, set_tooltips_enabled, tooltip_toggle_var
 from node_editor.ui_style import apply_notebook_tab_style
 
 TABLE_HEADER = ("name", "X", "Y", "Z", "u", "v", "line", "weight", "use")
+# Columns a pasted range fills, left to right (the table's column order).
+PASTE_COLS = ("use", "name", "X", "Y", "Z", "u", "v", "line", "weight")
+_IMAGE_TYPES = "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"
 ERROR_GAINS = ("1", "2", "5", "10", "20", "50", "100", "200")
 DEFAULT_FIXED = {"k3"} | set(ce.DIST_NAMES[5:])
 POSE_PARAMS = ("rvec x", "rvec y", "rvec z", "tvec x", "tvec y", "tvec z")
@@ -82,8 +89,9 @@ are unknown, and with straight lines that only need image points.
 QUICK START
   1. Connect an image (or 'Open image...' in the Image view).
   2. Points tab: add rows with the 3D object coordinates X, Y, Z (or paste
-     them from Excel with Ctrl+V), then select a row and click its point in
-     the image (the next row without an image point is selected for you).
+     them from Excel with Ctrl+V), then tick 'Click in image', select a row
+     and click its point in the image (the next row without an image point
+     is selected for you).
   3. Solve tab: choose which parameters are FIXED, then press Solve.
   4. Read the errors in the table / image; outputs go to the pins.
 
@@ -140,25 +148,47 @@ FIXED PARAMETERS
 IMAGE VIEW
   wheel = zoom at the cursor, left-drag on empty space = pan, 'Fit' =
   whole image. left-click = set the selected row's image point (or add a
-  row), left-drag a point = move it. Snap: refine a click to the nearest corner
-  (sub-pixel, like chessboard corners).
-  Drawn: measured points (green known, orange '?', blue line-only, red
-  invalid), projected points (magenta +) with the error vector magnified
-  by 'Error x', fitted lines (blue curve, bent by the distortion) with
+  row), left-drag a point = move it -- only while 'Click in image' (Points
+  tab) is ticked; untick it to point at the image without changing
+  anything. Snap: refine a click to the nearest corner (sub-pixel, like
+  chessboard corners). The box under the buttons shows the image file
+  (relative to the project file); 'Open image...' starts in its folder.
+  Drawn: measured (clicked) points as + (green known, orange '?', blue
+  line-only, red invalid), projected points as magenta o, with the error
+  vector magnified by 'Error x', fitted lines (blue curve, bent by the
+  distortion) with
   each point's distance to it, and for '?' points the 3D line of possible
   positions (dashed orange).
 
 TABLE
-  Click = select (Ctrl / Shift: several), double-click = edit, click the
-  'use' cell = on / off, Delete = remove rows, Ctrl+V = paste rows,
-  arrows = move the selection. Import / Export: CSV or Excel with the
-  columns name, X, Y, Z, u, v, line, weight, use.
-  Pasting without a header: columns are name (optional), then 2 = u v,
-  3 = X Y Z, 5 = X Y Z u v, 6 = X Y Z u v line.
+  Click = select (Ctrl / Shift: several) and set the current cell (blue
+  frame), double-click = edit, click the 'use' cell = on / off, Delete =
+  remove rows (asks first), arrows = move the selection, Alt+Up / Alt+Down
+  = move the selected rows. Import / Export: CSV or Excel with the columns
+  name, X, Y, Z, u, v, line, weight, use.
+  u / v cells: a number; empty, nan, NULL, None, N/A, #N/A, - or inf mean
+  'no image point' (as from spreadsheets / numpy / databases).
+  A row without an image point is not used; an image point OUTSIDE the image
+  (u, v beyond -0.5 .. width - 0.5, height - 0.5: pixel centres 0 .. w-1)
+  is marked red and not used (a typing or import error). Camera Calibration
+  2 also UNTICKS 'use' of such rows by itself, and ticks it again when the
+  row gets a usable image point -- unless you clicked that row's 'use'
+  yourself (your choice is then kept).
+  Paste like a spreadsheet: Ctrl+V or right-click a cell -> 'Paste' puts
+  the copied range (e.g. from Excel) with its top-left value in that cell,
+  filling the columns to the right (use, name, X, Y, Z, u, v, line, weight)
+  and the rows below; rows are added when the range goes past the end.
+  'Paste as new rows' (right-click menu, 'Paste' button) appends rows
+  instead; without a header line its columns are name (optional), then
+  2 = u v, 3 = X Y Z, 5 = X Y Z u v, 6 = X Y Z u v line.
 
 CHESSBOARD (Chessboard tab)
   Images come from the 'files' input pin (e.g. an Image Sequence node) or
-  from 'Add images...'. Give the INNER corner counts (columns = corners per
+  from 'Add video/images...'. A video counts as its frames 0, N, 2N, ...
+  ('video: every N frames'); its frames are named 'clip.mp4::frame=k'.
+  Only the corners of every image / frame are kept, never the pixels: a
+  video of thousands of frames needs little memory (frames are decoded one
+  at a time, in order). Give the INNER corner counts (columns = corners per
   row, rows = corners per column; one less than the squares) and the
   square size (your length unit), then 'Detect'. Every image with a board
   is RANKED: the best (sharp, large, centred) first, then always the one
@@ -233,7 +263,10 @@ GRIDS
   3D grids drawn into the image with the current camera (distortion
   included), e.g. the floor plane Z = 0 every 100 mm, or a wall. Each grid:
   X, Y, Z values as a list '0 50 120' or start:step:stop '0:100:1000'
-  (one value = a plane); frame 'points' = drawn on the points image in its
+  (one value = a plane). Only the parts inside the image are drawn: a
+  piece of a grid line with both ends outside the image is left out (far
+  outside, the distortion model can fold lines back into wild curves).
+  Frame 'points' = drawn on the points image in its
   object coordinates, 'board' = drawn on every board image in board
   coordinates; colour. Lines along X, Y and Z are drawn through every
   combination of the other two coordinates.
@@ -243,7 +276,8 @@ RIGHT-SIDE VIEWS
   Errors       error of every item as bars (click = select it) and all
                residual vectors as a scatter plot
   3D           points + camera, all board cameras around the board, or all
-               boards in front of the camera. left-drag = rotate, right-drag
+               boards in front of the camera; the checked grids too
+               ('points' grids with the points, 'board' grids on the board). left-drag = rotate, right-drag
                = pan, wheel = zoom, perspective slider, axes icon (lower left)
   Undistort    the shown image without distortion (alpha: 0 = no black
                borders, 1 = all pixels kept); line points must lie on
@@ -286,6 +320,54 @@ Coordinates follow OpenCV: image (0, 0) is the centre of the top-left pixel.
 # (c * square, r * square, 0). A plain Detect gives the full nrow x ncol
 # grid (row-major); 'Search settings...' can give any set of lattice
 # corners, different per image (see node_editor/chessboard_search.py).
+
+def axis_segment(obj, axis: int, objs=None, n: int = 41) -> np.ndarray:
+    """(n, 3) points of the '?' axis of a point: the line through obj along
+    the object axis `axis`, as long as the extent of objs (else 1)."""
+    objs = np.asarray(objs if objs is not None else [obj], float).reshape(-1, 3)
+    spans = np.nanmax(objs, axis=0) - np.nanmin(objs, axis=0) if len(objs) > 1 else np.ones(3)
+    ext = float(np.nanmax(spans)) if np.any(np.isfinite(spans)) else 1.0
+    s = np.linspace(-0.5, 0.5, n) * max(ext, 1e-6)
+    seg = np.repeat(np.asarray(obj, float).reshape(1, 3), n, axis=0)
+    seg[:, axis] += s
+    return seg
+
+
+def project_in_front(seg, rvec, tvec, K, D):
+    """Image points of the 3D points of seg that are in front of the camera
+    (None when fewer than two)."""
+    R, _ = cv2.Rodrigues(np.asarray(rvec, float))
+    ok = (np.asarray(seg, float) @ R.T + np.asarray(tvec, float).reshape(3))[:, 2] > 1e-9
+    if ok.sum() < 2:
+        return None
+    return ce.project(np.asarray(seg, float)[ok], rvec, tvec, K, D)
+
+
+def visible_runs(pl, size) -> list:
+    """Parts of a projected polyline to draw: a segment is kept when at least
+    one of its two ends lies inside the image (-0.5 .. w-0.5, -0.5 .. h-0.5);
+    a segment with BOTH ends outside is dropped (far outside, a strong
+    distortion model folds the projection back into wild curves). Non-finite
+    points split the line too. size None = keep every finite segment."""
+    pl = np.asarray(pl, np.float64).reshape(-1, 2)
+    fin = np.all(np.isfinite(pl), axis=1)
+    if size is None:
+        inside = fin
+    else:
+        w, h = size
+        inside = fin & (pl[:, 0] >= -0.5) & (pl[:, 0] <= w - 0.5) & (pl[:, 1] >= -0.5) & (pl[:, 1] <= h - 0.5)
+    keep = fin[:-1] & fin[1:] & (inside[:-1] | inside[1:])         # segment i: points i, i+1
+    runs, start = [], None
+    for i, k in enumerate(keep):
+        if k and start is None:
+            start = i
+        elif not k and start is not None:
+            runs.append(pl[start:i + 1])
+            start = None
+    if start is not None:
+        runs.append(pl[start:])
+    return runs
+
 
 def lattice_axes(rc: np.ndarray, board: tuple) -> str | None:
     """Which way the lattice lies on the physical board, from its corner
@@ -414,10 +496,11 @@ def _num_text(v: float) -> str:
     return repr(round(float(v), 6))
 
 
-def classify_row(r: dict) -> dict:
+def classify_row(r: dict, size=None) -> dict:
     """What a row contributes: kind (point / unknown / line / invalid /
     unpicked / unused), red cells, message, object point (NaN = unknown),
-    unknown axis and its initial value."""
+    unknown axis and its initial value. size (w, h): an image point outside
+    the image (u, v beyond -0.5 .. w - 0.5, h - 0.5) is invalid."""
     out = {"kind": "invalid", "bad": set(), "msg": "", "obj": None, "axis": None, "init": None,
            "line": r["line"]}
     if not r["use"]:
@@ -441,6 +524,18 @@ def classify_row(r: dict) -> dict:
                 obj[a] = val
         if out["bad"]:
             return out
+        # Camera Calibration 2: rows carry "net" -- the point's X, Y, Z from the
+        # joint (network) solve, or None. Solved '?' then count as known; a row
+        # with 2 or 3 '?' waits for the network solve instead of being invalid.
+        net = r.get("net")
+        if unk and net is not None:
+            for a in unk:
+                obj[a] = float(net[a])
+            unk = []
+        elif len(unk) >= 2 and "net" in r:
+            out["kind"] = "unused"
+            out["msg"] = "network point (2 or 3 unknown coordinates): solved by the Network tab"
+            return out
         if len(unk) >= 2:
             out["bad"] = {"XYZ"[a] for a in unk}
             out["msg"] = ("two or more unknown coordinates: one image point can fix only ONE "
@@ -460,6 +555,11 @@ def classify_row(r: dict) -> dict:
     if not (math.isfinite(r["u"]) and math.isfinite(r["v"])):
         out["kind"] = "unpicked"
         out["msg"] = "no image point yet: select the row and click the point in the image"
+        return out
+    if size and not (-0.5 <= r["u"] <= size[0] - 0.5 and -0.5 <= r["v"] <= size[1] - 0.5):
+        out["bad"] = {"u", "v"}
+        out["msg"] = (f"image point ({r['u']:.1f}, {r['v']:.1f}) is outside the {size[0]} x {size[1]} image "
+                      f"(a typing / import error?): not used")
         return out
     out["kind"] = ("unknown" if out["axis"] is not None else "point") if out["obj"] is not None else "line"
     return out
@@ -568,6 +668,33 @@ def _is_cell_like(text: str) -> bool:
         return text.strip() == ""
 
 
+# Texts that mean 'no value' in an image-point (u, v) cell: from spreadsheets,
+# numpy, pandas, MATLAB, databases ... (case does not matter).
+EMPTY_TEXTS = {"", "nan", "null", "none", "na", "n/a", "#n/a", "#na", "-", "--", "nil", "missing", "inf", "-inf",
+               "+inf", "infinity"}
+
+
+def parse_uv(text) -> float:
+    """An image-point coordinate cell: a number, or NaN for an empty / 'no
+    value' text (nan, NULL, None, N/A, #N/A, -, inf ...). ValueError otherwise."""
+    if isinstance(text, (int, float)) and not isinstance(text, bool):
+        v = float(text)
+        return v if math.isfinite(v) else math.nan
+    t = str(text).strip()
+    if t.lower() in EMPTY_TEXTS:
+        return math.nan
+    v = float(t)
+    return v if math.isfinite(v) else math.nan
+
+
+def image_point_ok(u: float, v: float, size) -> bool:
+    """A usable image point: both finite and inside the image (pixel centres
+    0 .. w-1; the image area reaches -0.5 .. w-0.5)."""
+    if not (math.isfinite(u) and math.isfinite(v)):
+        return False
+    return size is None or (-0.5 <= u <= size[0] - 0.5 and -0.5 <= v <= size[1] - 0.5)
+
+
 def parse_records(raw: list, next_id, next_name) -> tuple[list, list]:
     """Records (lists of strings) -> (rows, errors). With a header line the
     columns are found by name; without one see HELP_TEXT ('Pasting')."""
@@ -599,8 +726,8 @@ def parse_records(raw: list, next_id, next_name) -> tuple[list, list]:
         def get(key, default=""):
             return rec[cols[key]] if key in cols else default
         try:
-            u = float(get("u")) if get("u") else math.nan
-            v = float(get("v")) if get("v") else math.nan
+            u = parse_uv(get("u"))
+            v = parse_uv(get("v"))
             w = float(get("weight")) if get("weight") else 1.0
         except ValueError:
             errors.append(f"line {ln}: u, v and weight must be numbers")
@@ -880,7 +1007,8 @@ class View3D:
             lo, hi = pts.min(axis=0), pts.max(axis=0)
             self.target = (lo + hi) / 2.0
             self.radius = max(float(np.linalg.norm(hi - lo)) / 2.0, 1e-9)
-        self.zoom, self.fitted = 1.0, True
+        # an empty scene does not count as fitted: the first real one is fitted then
+        self.zoom, self.fitted = 1.0, bool(len(pts)) and any(p[0] in ("line", "dot") for p in self.scene)
         if redraw:
             self.draw()
 
@@ -1038,17 +1166,21 @@ class Sheet:
         self.selected: list[int] = []
         self._anchor = None
         self._editor = None
+        self.cell = None                       # current cell (row, column key): paste target
         c = self.canvas
         c.bind("<Configure>", lambda _e: self.redraw())
         c.bind("<ButtonPress-1>", self._on_click)
         c.bind("<Double-Button-1>", self._on_double)
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             c.bind(seq, self._on_wheel)
-        c.bind("<Delete>", lambda _e: node.delete_selected())
+        c.bind("<Delete>", lambda _e: node.delete_selected(confirm=True))
         c.bind("<Up>", lambda _e: self.step(-1))
         c.bind("<Down>", lambda _e: self.step(1))
-        c.bind("<Control-v>", lambda _e: node.paste_rows())
-        c.bind("<Control-V>", lambda _e: node.paste_rows())
+        c.bind("<Control-v>", lambda _e: node.paste_at_cell())
+        c.bind("<Control-V>", lambda _e: node.paste_at_cell())
+        c.bind("<Alt-Up>", lambda _e: node._move_rows(-1) or "break")
+        c.bind("<Alt-Down>", lambda _e: node._move_rows(1) or "break")
+        c.bind("<ButtonPress-3>", self._on_right_click)
 
     def _yview(self, *args):
         self.canvas.yview(*args)
@@ -1071,9 +1203,24 @@ class Sheet:
             left += w
         return None
 
+    def view(self) -> list:
+        """Row indices shown, top to bottom (the node may filter the table:
+        visible_rows(); None = every row)."""
+        v = self.node.visible_rows()
+        return list(range(len(self.node.rows))) if v is None else list(v)
+
+    def _pos(self, i, view=None):
+        """Display position of row i, or None when the filter hides it."""
+        view = self.view() if view is None else view
+        try:
+            return view.index(i)
+        except ValueError:
+            return None
+
     def _row_at(self, y):
-        i = int((y - self.HEAD_H) // self.ROW_H)
-        return i if 0 <= i < len(self.node.rows) and y >= self.HEAD_H else None
+        p = int((y - self.HEAD_H) // self.ROW_H)
+        view = self.view()
+        return view[p] if 0 <= p < len(view) and y >= self.HEAD_H else None
 
     def redraw(self) -> None:
         c = self.canvas
@@ -1082,15 +1229,17 @@ class Sheet:
         except tk.TclError:
             return
         rows = self.node.rows
+        view = self.view()
         total_w = sum(w for _k, _t, w in self.COLUMNS)
-        c.configure(scrollregion=(0, 0, total_w, self.HEAD_H + len(rows) * self.ROW_H))
+        c.configure(scrollregion=(0, 0, total_w, self.HEAD_H + len(view) * self.ROW_H))
         c.delete("cell")
         top = c.canvasy(0)
         first = max(0, int((top - self.HEAD_H) // self.ROW_H))
-        last = min(len(rows), int((top + ch) // self.ROW_H) + 1)
+        last = min(len(view), int((top + ch) // self.ROW_H) + 1)
         sel = set(self.selected)
-        for i in range(first, last):
-            y0 = self.HEAD_H + i * self.ROW_H
+        for p in range(first, last):
+            i = view[p]
+            y0 = self.HEAD_H + p * self.ROW_H
             left = 0
             for key, _title, w in self.COLUMNS:
                 text, fg, bg = self.node.cell(i, key)
@@ -1102,6 +1251,17 @@ class Sheet:
                 left += w
             if i in sel:
                 c.create_rectangle(1, y0 + 1, total_w - 1, y0 + self.ROW_H - 1, outline="#e0a800", width=2, tags="cell")
+        cp = None
+        if self.cell is not None:
+            cp = len(view) if self.cell[0] >= len(rows) else self._pos(self.cell[0], view)
+        if cp is not None and first <= cp <= last:
+            keys = [k for k, _t, _w in self.COLUMNS]
+            if self.cell[1] in keys:
+                j = keys.index(self.cell[1])
+                x0 = sum(w for _k, _t, w in self.COLUMNS[:j])
+                y0 = self.HEAD_H + cp * self.ROW_H
+                c.create_rectangle(x0 + 1, y0 + 1, x0 + self.COLUMNS[j][2] - 1, y0 + self.ROW_H - 1,
+                                   outline="#1a5fd0", width=2, tags="cell")
         left = 0
         for _key, title, w in self.COLUMNS:
             c.create_rectangle(left, top, left + w, top + self.HEAD_H, fill="#e3e8f0", outline="#a8b2c4", tags="cell")
@@ -1111,12 +1271,20 @@ class Sheet:
             c.create_text(10, top + self.HEAD_H + 26, anchor="nw", fill="#777777", font=("Arial", 9), width=total_w - 20,
                           text="No points yet. 'Add row' and type X, Y, Z (or paste rows from Excel with "
                                "Ctrl+V), then click each point in the image.", tags="cell")
+        elif not view:
+            c.create_text(10, top + self.HEAD_H + 26, anchor="nw", fill="#777777", font=("Arial", 9), width=total_w - 20,
+                          text=f"No row matches the 'show' filter ({len(rows)} rows in this camera).", tags="cell")
 
     def ensure_visible(self, i: int) -> None:
         c = self.canvas
+        view = self.view()
+        p = self._pos(i, view)
+        if p is None:
+            self.redraw()
+            return
         top, h = c.canvasy(0), c.winfo_height()
-        y0 = self.HEAD_H + i * self.ROW_H
-        total = self.HEAD_H + max(1, len(self.node.rows)) * self.ROW_H
+        y0 = self.HEAD_H + p * self.ROW_H
+        total = self.HEAD_H + max(1, len(view)) * self.ROW_H
         if y0 < top + self.HEAD_H or y0 + self.ROW_H > top + h:
             c.yview_moveto(max(0.0, (y0 - self.HEAD_H - h / 3) / total))
         self.redraw()
@@ -1130,10 +1298,14 @@ class Sheet:
             self.redraw()
 
     def step(self, d: int) -> str:
-        n = len(self.node.rows)
-        if n:
-            i = (self.selected[-1] + d) if self.selected else 0
-            self.select([min(max(i, 0), n - 1)])
+        view = self.view()
+        if view:
+            p = self._pos(self.selected[-1], view) if self.selected else None
+            p = 0 if p is None else p + d
+            self.select([view[min(max(p, 0), len(view) - 1)]])
+            if self.cell is not None:
+                self.cell = (self.selected[0], self.cell[1])
+                self.redraw()
             self.node.on_selection_changed()
         return "break"
 
@@ -1144,6 +1316,8 @@ class Sheet:
         if y < self.canvas.canvasy(0) + self.HEAD_H:
             return
         i, col = self._row_at(y), self._col_at(x)
+        if i is not None and col is not None:
+            self.cell = (i, self.COLUMNS[col][0])
         if i is not None and col is not None and self.COLUMNS[col][0] == "use":
             self.node.toggle_use(i)
             return
@@ -1153,12 +1327,52 @@ class Sheet:
             self.selected = [j for j in self.selected if j != i] if i in self.selected else sorted(self.selected + [i])
             self._anchor = i
         elif e.state & 0x1 and self._anchor is not None:
-            a, b = sorted((self._anchor, i))
-            self.selected = list(range(a, b + 1))
+            view = self.view()                           # a range in display order (the filter may hide rows)
+            pa, pb = self._pos(self._anchor, view), self._pos(i, view)
+            if pa is None or pb is None:
+                self.selected = [i]
+            else:
+                a, b = sorted((pa, pb))
+                self.selected = sorted(view[a:b + 1])
         else:
             self.selected, self._anchor = [i], i
         self.redraw()
         self.node.on_selection_changed()
+
+    def _on_right_click(self, e) -> None:
+        """Make the clicked cell current (below the last row: a new row) and
+        show the menu."""
+        self.canvas.focus_set()
+        self.close_editor(commit=True)
+        x, y = self.canvas.canvasx(e.x), self.canvas.canvasy(e.y)
+        col = self._col_at(x)
+        if y >= self.canvas.canvasy(0) + self.HEAD_H and col is not None:
+            i = self._row_at(y)
+            n = len(self.node.rows)
+            if i is None:
+                i = n
+            self.cell = (i, self.COLUMNS[col][0])
+            if i < n and i not in self.selected:
+                self.selected, self._anchor = [i], i
+                self.node.on_selection_changed()
+            self.redraw()
+        menu = tk.Menu(self.canvas, tearoff=0)
+        where = "" if self.cell is None else f" (top-left at row {self.cell[0] + 1}, {self.cell[1]})"
+        menu.add_command(label="Paste" + where, command=self.node.paste_at_cell,
+                         state="normal" if self.cell is not None else "disabled")
+        menu.add_command(label="Paste as new rows", command=self.node.paste_rows)
+        menu.add_separator()
+        menu.add_command(label="Delete selected rows", command=self.node.delete_selected,
+                         state="normal" if self.selected else "disabled")
+        extra = self.node.row_menu_items()
+        if extra:
+            menu.add_separator()
+            for label, cmd in extra:
+                menu.add_command(label=label, command=cmd, state="normal" if self.selected else "disabled")
+        try:
+            menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            menu.grab_release()
 
     def _on_double(self, e) -> None:
         x, y = self.canvas.canvasx(e.x), self.canvas.canvasy(e.y)
@@ -1169,7 +1383,7 @@ class Sheet:
         if key not in self.EDITABLE:
             return
         left = sum(cw for _k, _tt, cw in self.COLUMNS[:col])
-        y0 = self.HEAD_H + i * self.ROW_H
+        y0 = self.HEAD_H + (self._pos(i) or 0) * self.ROW_H
         r = self.node.rows[i]
         widget = tk.Entry(self.canvas, font=("Arial", 8))
         value = r[key]
@@ -1203,7 +1417,9 @@ class Sheet:
         # Enter: edit the same column of the next row; Tab: the next column.
         if commit and (move or next_col):
             keys = [k for k, _t, _w in self.COLUMNS]
-            j = i + move
+            view = self.view()                           # the next row in display order
+            p = self._pos(i, view)
+            j = view[p + move] if p is not None and 0 <= p + move < len(view) else -1
             col = keys.index(key)
             if next_col:
                 nxt = [k for k in keys[col + 1:] if k in self.EDITABLE]
@@ -1214,7 +1430,7 @@ class Sheet:
                 self.selected = [j]
                 self.ensure_visible(j)
                 left = sum(cw for _k, _tt, cw in self.COLUMNS[:keys.index(key)])
-                y = self.HEAD_H + j * self.ROW_H + self.ROW_H / 2 - self.canvas.canvasy(0)
+                y = self.HEAD_H + (self._pos(j) or 0) * self.ROW_H + self.ROW_H / 2 - self.canvas.canvasy(0)
                 ev = type("E", (), {"x": left + 3 - self.canvas.canvasx(0), "y": y})()
                 self._on_double(ev)
 
@@ -1236,6 +1452,9 @@ class CameraCalibrationNode(BaseNode):
     NODE_WIDTH = 230
     NODE_HEIGHT = 120
     HELP_TEXT = HELP_TEXT
+    ROW_MOVE_BUTTONS = True             # Points tab: 'Up' / 'Down' buttons (Alt+Up / Alt+Down always work)
+    AUTO_USE_BY_IMAGE_POINT = False     # untick 'use' of rows without a usable image point (see _auto_use)
+    SHEET_CLASS = Sheet                 # the point table (a subclass may add columns)
 
     def __init__(self, node_id: str, canvas: tk.Canvas):
         super().__init__(node_id, canvas)
@@ -1295,7 +1514,7 @@ class CameraCalibrationNode(BaseNode):
                           "max_width": tk.StringVar(value="1200"),
                           "threads": tk.StringVar(value=str(max(2, min(8, (os.cpu_count() or 4))))),
                           "adaptive": tk.BooleanVar(value=True), "normalize": tk.BooleanVar(value=True),
-                          "fast": tk.BooleanVar(value=True)}
+                          "fast": tk.BooleanVar(value=True), "video_step": tk.StringVar(value="15")}
         self._sel_vars = {"target": tk.StringVar(value="20"), "min_sharp": tk.StringVar(value="0"),
                           "diversity": tk.StringVar(value="0.03")}
         self._use_points_var = tk.BooleanVar(value=True)
@@ -1303,6 +1522,7 @@ class CameraCalibrationNode(BaseNode):
         self._combine_var = tk.StringVar(value="joint")
         self._det_vars["square"].trace_add("write", lambda *_a: self._on_square_changed())
         self._det_vars["square_y"].trace_add("write", lambda *_a: self._on_square_changed())
+        self._det_vars["video_step"].trace_add("write", lambda *_a: self._update_cb_files_label())
         # 'Search settings...' (brute-force detection search): the ranges to try and the last run.
         self._search_cfg = {"cols": "8 9 10", "rows": "5 6 7", "widths": "800 1200 0",
                             "adaptive": "both", "normalize": "both", "fast": "on"}
@@ -1322,12 +1542,16 @@ class CameraCalibrationNode(BaseNode):
         self._follow_var = tk.BooleanVar(value=False)
         # view options
         self._mode_var = tk.StringVar(value="point")
+        self._click_var = tk.BooleanVar(value=False)        # Points tab: 'Click in image' (clicks edit points)
+        self._ask_edit_var = tk.BooleanVar(value=True)      # ... and ask before a click / drag changes the table
         self._line_var = tk.StringVar(value="L1")
         self._snap_var = tk.BooleanVar(value=False)
         self._show_names_var = tk.BooleanVar(value=True)
         self._show_proj_var = tk.BooleanVar(value=True)
         self._show_lines_var = tk.BooleanVar(value=True)
         self._show_axes_var = tk.BooleanVar(value=True)
+        # Image tab: which kinds of table rows are drawn (Camera Calibration 2 shows these checkboxes)
+        self._show_cat_vars = {k: tk.BooleanVar(value=True) for k in ("points", "checkers", "arucos", "features")}
         self._gain_var = tk.StringVar(value="10")
         self._face_var = tk.StringVar(value="no result yet\n(double-click to open)")
         for var in ([self._force_lsq_var, self._loss_var, self._huber_var, self._aspect_var, self._use_points_var,
@@ -1351,6 +1575,7 @@ class CameraCalibrationNode(BaseNode):
         self._result_text = None
         self._mouse_var = None
         self._img_src_var = None
+        self._img_path_var = None
         self._help_popup = None
         self._line_combo = None
         self._cb_tree = None
@@ -1616,21 +1841,25 @@ class CameraCalibrationNode(BaseNode):
         tb.pack(fill="x")
         buttons = (("Add row", self._on_add_row, "Add an empty row below the selection; type its X, Y, Z, "
                                                   "then click the point in the image."),
-                   ("Delete", self.delete_selected, "Delete the selected rows (key: Delete)."),
-                   ("Up", lambda: self._move_rows(-1), "Move the selected rows up."),
-                   ("Down", lambda: self._move_rows(1), "Move the selected rows down."),
+                   ("Delete", self.delete_selected, "Delete the selected rows (the Delete key asks first)."),
+                   ("Up", lambda: self._move_rows(-1), "Move the selected rows up (Alt+Up in the table)."),
+                   ("Down", lambda: self._move_rows(1), "Move the selected rows down (Alt+Down in the table)."),
                    ("Import...", self._on_import, "Read rows from a CSV or Excel file (columns name, X, Y, Z, "
                                                   "u, v, line, weight, use). You can replace or append."),
                    ("Export...", self._on_export, "Write the table to CSV or Excel (.xlsx, with a README "
                                                   "sheet), e.g. to edit it in a spreadsheet."),
-                   ("Paste", self.paste_rows, "Append rows copied from Excel / text (Ctrl+V in the table). "
+                   ("Paste", self.paste_rows, "Append rows copied from Excel / text ('Paste as new rows'). "
                                               "With a header line, columns are found by name; without one: "
                                               "name (optional), then 2 = u v, 3 = X Y Z, 5 = X Y Z u v, "
-                                              "6 = X Y Z u v line."),
+                                              "6 = X Y Z u v line.\nTo paste a range INTO the table at a cell "
+                                              "(like a spreadsheet): click the cell, Ctrl+V -- or right-click "
+                                              "the cell -> Paste."),
                    ("From input pins", lambda: self._load_from_pins(quiet=False),
                     "Replace the table by the arrays at the 'objPts' (N, 3; NaN = unknown) and "
                     "'imgPts' (N, 2) input pins."))
         for text, cmd, tip in buttons:
+            if text in ("Up", "Down") and not self.ROW_MOVE_BUTTONS:
+                continue
             b = tk.Button(tb, text=text, font=("Arial", 8), command=cmd)
             b.pack(side="left", padx=(0, 3))
             add_tooltip(b, tip)
@@ -1643,7 +1872,13 @@ class CameraCalibrationNode(BaseNode):
 
         mode = tk.Frame(tab)
         mode.pack(fill="x", pady=(2, 2))
-        tk.Label(mode, text="Click in image:", font=("Arial", 8, "bold")).pack(side="left")
+        ck = tk.Checkbutton(mode, text="Click in image:", variable=self._click_var, font=("Arial", 8, "bold"),
+                            command=self._redraw_image)
+        ck.pack(side="left")
+        add_tooltip(ck, "On: a left-click in the Image view sets / adds image points (as chosen on the right) "
+                        "and points can be dragged.\nOff: clicks and drags in the image change nothing (wheel "
+                        "zoom and pan still work) -- for pointing at the image while discussing or thinking.\n"
+                        "Recommended: off whenever you are not picking points.")
         rb1 = tk.Radiobutton(mode, text="Point", value="point", variable=self._mode_var, font=("Arial", 8))
         rb1.pack(side="left")
         add_tooltip(rb1, "A click sets the image point of the selected row, then selects the next row "
@@ -1659,16 +1894,23 @@ class CameraCalibrationNode(BaseNode):
         nl = tk.Button(mode, text="New line", font=("Arial", 8), command=self._on_new_line)
         nl.pack(side="left")
         add_tooltip(nl, "Start the next line (L1, L2, ...) and switch to Line mode.")
+        ask = tk.Checkbutton(mode, text="ask first", variable=self._ask_edit_var, font=("Arial", 8))
+        ask.pack(side="left", padx=(8, 0))
+        add_tooltip(ask, "Ask before a click in the image adds a point or sets the selected row's point, and before "
+                         "a dragged point is moved (a stray click or drag cannot be undone).\nRecommended: on; "
+                         "off while picking many points in a row.")
         sn = tk.Checkbutton(mode, text="Snap to corner", variable=self._snap_var, font=("Arial", 8))
         sn.pack(side="left", padx=(8, 0))
         add_tooltip(sn, "Refine each click to the nearest image corner with sub-pixel accuracy "
                         "(cv2.cornerSubPix, 11 x 11 px window) -- for chessboard-like corners, marker "
                         "corners and crossings. Leave it off for points on plain edges or blobs.")
 
-        self._sheet = Sheet(tab, self)
+        self._sheet = self.SHEET_CLASS(tab, self)
         self._sheet.frame.pack(fill="both", expand=True, pady=(2, 2))
-        add_tooltip(self._sheet.canvas, _SYNTAX_HELP + "\n\nClick = select, double-click = edit (Enter = next "
-                                        "row, Tab = next column), click 'use' = on / off, Delete, Ctrl+V, arrows.")
+        add_tooltip(self._sheet.canvas, _SYNTAX_HELP + "\n\nClick = select + current cell, double-click = edit "
+                                        "(Enter = next row, Tab = next column), click 'use' = on / off, Delete, "
+                                        "arrows, Alt+Up / Alt+Down = move rows.\nCtrl+V or right-click -> Paste: "
+                                        "paste a copied range with its top-left value at the current cell.")
         legend = tk.Frame(tab)
         legend.pack(fill="x")
         for kind, text in (("point", "known"), ("unknown", "one '?'"), ("line", "line point"),
@@ -1853,32 +2095,78 @@ class CameraCalibrationNode(BaseNode):
         self._refresh_result_values()
 
     # Image tab
+    def _view_checks(self, view: str) -> list:
+        """The show checkboxes of a view ('image', '3d', 'undistort'), one list
+        per toolbar row: (text, BooleanVar or None for a label, tooltip)."""
+        if view == "undistort":
+            return [[("points and straight lines", self._und_pts_var,
+                      "Draw the measured points without distortion. Line points should now lie on a STRAIGHT "
+                      "line (drawn through them); the largest distance is shown below.")]]
+        if view != "image":
+            return []
+        return [[("names", self._show_names_var, "Show the row names next to the points."),
+                 ("projections", self._show_proj_var,
+                  "Show where the result projects each object point (magenta o; clicked points are +) and the error "
+                  "vector from the clicked point, magnified by 'Error x'."),
+                 ("lines", self._show_lines_var,
+                  "Show each straight line fitted to its points (blue curve; curved by the lens "
+                  "distortion) and every point's distance to it, magnified by 'Error x'."),
+                 ("? axes", self._show_axes_var,
+                  "For points with a '?' coordinate: the 3D line of all positions the point "
+                  "may have (dashed orange) -- the solved position is on it.")]]
+
+    def _pack_view_checks(self, tab, row, view: str, command):
+        """Pack the show checkboxes of `view`: the first row into the frame
+        `row`, further rows into new frames of `tab`. Returns the last row."""
+        for k, items in enumerate(self._view_checks(view)):
+            if k:
+                row = tk.Frame(tab)
+                row.pack(fill="x")
+            for text, var, tip in items:
+                if var is None:                              # a label
+                    w = tk.Label(row, text=text, font=("Arial", 8))
+                else:
+                    w = tk.Checkbutton(row, text=text, variable=var, font=("Arial", 8), command=command)
+                w.pack(side="left")
+                add_tooltip(w, tip)
+        return row
+
+    def _shows(self, view: str, key: str) -> bool:
+        """Is `key` drawn in `view` ('image', '3d', 'undistort', 'matches')?
+        key: a kind of rows ('points', 'checkers', 'arucos', 'features',
+        'lines') or 'names', 'projections', 'axes', 'grids'. Here: the Image
+        tab's checkboxes (names and grids also in the 3D view); the Undistort
+        tab has one checkbox for its points and lines."""
+        if view == "undistort":
+            return key not in ("names", "projections", "axes", "grids") and bool(self._und_pts_var.get())
+        var = {"names": self._show_names_var, "projections": self._show_proj_var, "lines": self._show_lines_var,
+               "axes": self._show_axes_var, "grids": self._grids_on_var}.get(key)
+        if view != "image" and key not in ("names", "grids"):
+            return True
+        var = var if var is not None else self._show_cat_vars.get(key)
+        return var is None or bool(var.get())
+
+    def _row_shown(self, r: dict, view: str = "image") -> bool:
+        """Is this table row drawn in `view` (its marker, name, projection,
+        '?' axis)? Selected rows are always drawn in the Image view."""
+        return self._shows(view, "points")
+
     def _build_image_tab(self, tab) -> None:
         bar = tk.Frame(tab)
         bar.pack(fill="x")
         ob = tk.Button(bar, text="Open image...", font=("Arial", 8), command=self._on_open_image)
         ob.pack(side="left")
-        add_tooltip(ob, "Show an image file (used when nothing is connected to the 'image' input pin). "
-                        "Saved with the project (relative path when possible).")
+        add_tooltip(ob, "Show an image file (used when nothing is connected to the 'image' input pin). A video: "
+                        "a dialog shows its frames (frame number box + slider) and 'Set' takes the shown frame "
+                        "as the image. Saved with the project (relative path when possible; a video frame as "
+                        "'video::frame=k').")
         fb = tk.Button(bar, text="Fit", font=("Arial", 8), command=lambda: self._iv and self._iv.fit())
         fb.pack(side="left", padx=(3, 8))
         add_tooltip(fb, "Show the whole image.")
-        for text, var, tip in (("names", self._show_names_var, "Show the row names next to the points."),
-                               ("projections", self._show_proj_var,
-                                "Show where the result projects each object point (magenta +) and the error "
-                                "vector from the clicked point, magnified by 'Error x'."),
-                               ("lines", self._show_lines_var,
-                                "Show each straight line fitted to its points (blue curve; curved by the lens "
-                                "distortion) and every point's distance to it, magnified by 'Error x'."),
-                               ("? axes", self._show_axes_var,
-                                "For points with a '?' coordinate: the 3D line of all positions the point "
-                                "may have (dashed orange) -- the solved position is on it.")):
-            cbx = tk.Checkbutton(bar, text=text, variable=var, font=("Arial", 8), command=self._redraw_image)
-            cbx.pack(side="left")
-            add_tooltip(cbx, tip)
-        lbl = tk.Label(bar, text="  Error x", font=("Arial", 8))
+        row = self._pack_view_checks(tab, bar, "image", self._redraw_image)
+        lbl = tk.Label(row, text="  Error x", font=("Arial", 8))
         lbl.pack(side="left")
-        g = ttk.Combobox(bar, textvariable=self._gain_var, values=ERROR_GAINS, width=4)
+        g = ttk.Combobox(row, textvariable=self._gain_var, values=ERROR_GAINS, width=4)
         g.pack(side="left")
         g.bind("<<ComboboxSelected>>", lambda _e: self._redraw_image())
         g.bind("<Return>", lambda _e: self._redraw_image())
@@ -1900,6 +2188,18 @@ class CameraCalibrationNode(BaseNode):
         self._img_src_var = tk.StringVar()
         tk.Label(srow, textvariable=self._img_src_var, font=("Arial", 8), fg="#555555", anchor="w").pack(
             side="left", fill="x", padx=(6, 0))
+        prow = tk.Frame(tab)
+        prow.pack(fill="x")
+        lbl = tk.Label(prow, text="Image file:", font=("Arial", 8))
+        lbl.pack(side="left")
+        self._img_path_var = tk.StringVar()
+        ent = tk.Entry(prow, textvariable=self._img_path_var, state="readonly", font=("Consolas", 8))
+        ent.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        tip = ("The points image's file, relative to the project file (absolute when it is on another drive or "
+               "the project is not saved yet). Read only: change it with 'Open image...', which starts in its "
+               "folder.")
+        add_tooltip(lbl, tip)
+        add_tooltip(ent, tip)
         self._iv = ImageView(tab, self._on_image_click, self._on_image_drag, self._on_image_motion)
         self._iv.canvas.pack(fill="both", expand=True)
         self._iv.draw_overlay = self._draw_overlay
@@ -1916,7 +2216,8 @@ class CameraCalibrationNode(BaseNode):
 
     # ── refresh ────────────────────────────────────────────────────────────
     def _refresh_all(self) -> None:
-        self._infos = [classify_row(r) for r in self.rows]
+        self._auto_use()
+        self._infos = self._classify_all(self.rows)
         self._update_issues()
         self._update_row_errors()
         if self._sheet is not None:
@@ -1942,12 +2243,25 @@ class CameraCalibrationNode(BaseNode):
             more = f"\n... and {len(issues) - 6} more" if len(issues) > 6 else ""
             self._issues_var.set("\n".join(issues[:6]) + more)
 
+    def visible_rows(self):
+        """Row indices the point table shows (None = all); a subclass filters."""
+        return None
+
+    def row_menu_items(self) -> list:
+        """[(label, command)] added to the point table's right-click menu."""
+        return []
+
+    def _classify_all(self, rows: list) -> list:
+        """classify_row() of every row, with this image's size."""
+        size = self._image_size()
+        return [classify_row(r, size) for r in rows]
+
     def _line_names(self) -> list:
         return sorted({r["line"] for r in self.rows if r["line"]})
 
     def cell(self, i: int, key: str):
         """(text, fg, bg) of one table cell."""
-        r, info = self.rows[i], self._infos[i] if i < len(self._infos) else classify_row(self.rows[i])
+        r, info = self.rows[i], self._infos[i] if i < len(self._infos) else self._classify_all([self.rows[i]])[0]
         fg, bg = "#111111", "#ffffff"
         if key == "#":
             return str(i + 1), "#ffffff", KIND_COLORS[info["kind"]]
@@ -1962,6 +2276,8 @@ class CameraCalibrationNode(BaseNode):
                 return (f"{text} → {val:.4g}" if val is not None else text), "#c25e00", "#fff4e6"
             return text, fg, bg
         if key in ("u", "v"):
+            if key in info["bad"]:
+                return f"{r[key]:.2f}", "#d00000", "#ffe3e3"
             return (f"{r[key]:.2f}" if math.isfinite(r[key]) else ""), fg, bg
         if key == "weight":
             return (f"{r['weight']:g}"), ("#999999" if r["weight"] == 1.0 else fg), bg
@@ -2202,7 +2518,27 @@ class CameraCalibrationNode(BaseNode):
 
     def toggle_use(self, i: int) -> None:
         self.rows[i]["use"] = not self.rows[i]["use"]
+        self.rows[i].pop("auto_off", None)                     # the user decided: no automatic change any more
+        self.rows[i]["use_by_hand"] = True
         self._changed()
+
+    def _auto_use(self) -> None:
+        """AUTO_USE_BY_IMAGE_POINT: a row whose image point is missing (empty,
+        nan, NULL ...) or outside the image gets 'use' unticked; when it later
+        gets a usable image point, 'use' is ticked again -- unless the user
+        clicked that row's 'use' himself (then it is left alone)."""
+        if not self.AUTO_USE_BY_IMAGE_POINT:
+            return
+        size = self._image_size()
+        for r in self.rows:
+            if r.get("use_by_hand"):
+                continue
+            ok = image_point_ok(r["u"], r["v"], size)
+            if not ok and r["use"]:
+                r["use"], r["auto_off"] = False, True
+            elif ok and not r["use"] and r.get("auto_off"):
+                r["use"] = True
+                r.pop("auto_off", None)
 
     def edit_cell(self, i: int, key: str, value: str) -> None:
         if not (0 <= i < len(self.rows)):
@@ -2210,14 +2546,14 @@ class CameraCalibrationNode(BaseNode):
         r = self.rows[i]
         value = value.strip()
         if key in ("u", "v", "weight"):
-            if value == "":
-                new = 1.0 if key == "weight" else math.nan
-            else:
-                try:
-                    new = float(value)
-                except ValueError:
-                    messagebox.showerror("Edit", f"'{value}' is not a number.", parent=self._dlg_parent())
-                    return
+            try:
+                if key == "weight":
+                    new = 1.0 if value == "" else float(value)
+                else:
+                    new = parse_uv(value)                       # nan / NULL / N/A ... = no image point
+            except ValueError:
+                messagebox.showerror("Edit", f"'{value}' is not a number.", parent=self._dlg_parent())
+                return
             if new == r[key] or (math.isnan(new) and math.isnan(r[key])):
                 return
             r[key] = new
@@ -2242,9 +2578,18 @@ class CameraCalibrationNode(BaseNode):
         if self._sheet is not None:
             self._sheet.select([at])
 
-    def delete_selected(self) -> str:
+    def _delete_question(self, sel: list) -> str:
+        names = ", ".join(self.rows[i]["name"] for i in sel[:8]) + (" ..." if len(sel) > 8 else "")
+        return f"Delete {len(sel)} row(s) of the point table?\n\n{names}"
+
+    def delete_selected(self, confirm: bool = False) -> str:
+        """Delete the selected rows; confirm=True (the Delete KEY, easily
+        pressed by accident) asks first."""
         sel = self._sheet.selected if self._sheet else []
         if not sel:
+            return "break"
+        if confirm and not messagebox.askyesno("Delete rows", self._delete_question(sel), icon="warning",
+                                               default="no", parent=self._dlg_parent()):
             return "break"
         keep = set(range(len(self.rows))) - set(sel)
         self.rows = [r for i, r in enumerate(self.rows) if i in keep]
@@ -2275,6 +2620,70 @@ class CameraCalibrationNode(BaseNode):
         raw = [ln.split("\t") if "\t" in ln else next(csv.reader([ln])) for ln in text.splitlines() if ln.strip()]
         self._add_records(raw, "Paste", replace=False)
         return "break"
+
+    def paste_at_cell(self) -> str:
+        """Ctrl+V / right-click 'Paste': the clipboard range with its top-left
+        value at the table's current cell (no current cell: new rows)."""
+        cell = self._sheet.cell if self._sheet is not None else None
+        if cell is None:
+            return self.paste_rows()
+        try:
+            text = self.canvas.winfo_toplevel().clipboard_get()
+        except tk.TclError:
+            messagebox.showinfo("Paste", "The clipboard is empty.", parent=self._dlg_parent())
+            return "break"
+        lines = text.splitlines()
+        while lines and not lines[-1].strip():
+            lines.pop()
+        raw = [ln.split("\t") if "\t" in ln else (next(csv.reader([ln])) if ln.strip() else [""]) for ln in lines]
+        self.paste_block(cell[0], cell[1], raw)
+        return "break"
+
+    def paste_block(self, i0: int, key: str, raw: list) -> bool:
+        """Write a range of cells (list of rows of strings) with its top-left
+        value at row i0, column `key`, like a spreadsheet: the columns to the
+        right (PASTE_COLS order), the rows below; rows are added past the end.
+        All or nothing: a value that cannot be used changes nothing."""
+        cols = list(PASTE_COLS)
+        c0 = cols.index(key) if key in cols else cols.index("name")
+        width = max((len(r) for r in raw), default=0)
+        if not raw or width == 0:
+            return False
+        if c0 + width > len(cols):
+            messagebox.showerror("Paste", f"The copied range is {width} columns wide, but from '{cols[c0]}' to the "
+                                          f"right there are only {len(cols) - c0} ({', '.join(cols[c0:])}). Nothing "
+                                          f"was changed: start further left.", parent=self._dlg_parent())
+            return False
+        i0 = max(0, min(int(i0), len(self.rows)))
+        changes, errors = [], []
+        for r, rec in enumerate(raw):
+            for j, text in enumerate(rec):
+                k, t = cols[c0 + j], str(text).strip()
+                if k in ("u", "v", "weight"):
+                    try:
+                        val = (1.0 if t == "" else float(t)) if k == "weight" else parse_uv(t)
+                    except ValueError:
+                        errors.append(f"line {r + 1}, column {k}: '{t}' is not a number")
+                        continue
+                elif k == "use":
+                    val = t.lower() not in ("", "0", "false", "no", "n", "off")
+                else:
+                    val = t
+                changes.append((i0 + r, k, val))
+        if errors:
+            messagebox.showerror("Paste", f"{len(errors)} problem(s) -- nothing was changed:\n\n"
+                                 + "\n".join(errors[:12]), parent=self._dlg_parent())
+            return False
+        while len(self.rows) < i0 + len(raw):
+            self.rows.append(new_row(self._new_id(), self._next_name()))
+        for i, k, val in changes:
+            self.rows[i][k] = val
+        self._changed()
+        if self._sheet is not None:
+            self._sheet.select(list(range(i0, i0 + len(raw))))
+            self._sheet.cell = (i0, cols[c0])
+            self._sheet.redraw()
+        return True
 
     def _add_records(self, raw: list, title: str, replace: bool) -> None:
         names = []
@@ -2317,8 +2726,12 @@ class CameraCalibrationNode(BaseNode):
             name = f"P{k + 1:03d}"
             cells = ["?" if not math.isfinite(c) else repr(float(c)) for c in o]
             prev = old.get(name)
+            # 'use' kept only when YOU set it (else the automatic rule decides, see _auto_use)
+            keep = prev is not None and (prev.get("use_by_hand") or not self.AUTO_USE_BY_IMAGE_POINT)
             rows.append(new_row(self._new_id(), name, *cells, p[0], p[1],
-                                weight=prev["weight"] if prev else 1.0, use=prev["use"] if prev else True))
+                                weight=prev["weight"] if prev else 1.0, use=prev["use"] if keep else True))
+            if prev is not None and prev.get("use_by_hand"):   # your own use choice is kept
+                rows[-1]["use_by_hand"] = True
         self.rows = rows
         self._changed(push=push)
         return True
@@ -2375,6 +2788,12 @@ class CameraCalibrationNode(BaseNode):
         self._update_image_source_label()
 
     def _update_image_source_label(self) -> None:
+        if self._img_path_var is not None:
+            text = self._image_path or "(no file opened)"
+            if self._pin_image is not None:
+                text = "(image from the input pin)" + (f"  -- opened file, not shown: {self._image_path}"
+                                                       if self._image_path else "")
+            self._img_path_var.set(text)
         if self._img_src_var is None:
             return
         if self._show is not None:
@@ -2423,6 +2842,9 @@ class CameraCalibrationNode(BaseNode):
         return Path(d) if d else None
 
     def _rel(self, path: str) -> str:
+        video, k = split_frame_path(path)
+        if k is not None:                                      # a video frame: the video's path
+            return frame_path(self._rel(video), k)
         base = self._project_dir()
         if base is None:
             return path
@@ -2432,28 +2854,49 @@ class CameraCalibrationNode(BaseNode):
             return path
 
     def _abs(self, path: str) -> str:
+        video, k = split_frame_path(path)
+        if k is not None:
+            return frame_path(self._abs(video), k)
         p = Path(path)
         if not p.is_absolute() and self._project_dir() is not None:
             p = self._project_dir() / p
         return os.path.normpath(str(p))
 
     def _load_image_file(self, path: str) -> bool:
-        try:
-            buf = np.fromfile(self._abs(path), dtype=np.uint8)
-            bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR) if buf.size else None
-        except Exception:
-            bgr = None
-        if bgr is None:
+        """Read an image file, or one frame of a video ('video::frame=k')."""
+        rgb = _read_rgb(self._abs(path))
+        if rgb is None:
             return False
-        self._file_image = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        self._file_image = np.ascontiguousarray(rgb)
         self._gray = None
         return True
 
     def _on_open_image(self) -> None:
-        path = self.ask_open_filename(parent=self._dlg_parent(), title="Open an image", filetypes=[
-            ("Images", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"), ("All files", "*.*")])
+        videos = " ".join("*" + x for x in VIDEO_EXTS)
+        kw = {"parent": self._dlg_parent(), "title": "Open an image (or a video: choose one frame)",
+              "filetypes": [("Images and videos", f"{_IMAGE_TYPES} {videos}"), ("Images", _IMAGE_TYPES),
+                            ("Videos", videos), ("All files", "*.*")]}
+        cur_video, cur_k = split_frame_path(self._image_path) if self._image_path else ("", None)
+        cur = self._abs(cur_video) if cur_video else ""
+        if cur and os.path.isdir(os.path.dirname(cur)):          # start at the current image file
+            path = filedialog.askopenfilename(initialdir=os.path.dirname(cur), initialfile=os.path.basename(cur),
+                                              **kw)
+            if path:
+                remember_dir(self, "load", os.path.dirname(path))
+        else:
+            path = self.ask_open_filename(**kw)
         if not path:
             return
+        if is_video_file(path):                                  # a video: choose one of its frames
+            same = cur_k is not None and os.path.normcase(os.path.abspath(path)) == os.path.normcase(cur)
+            try:
+                k = ask_video_frame(self._dlg_parent(), path, initial=cur_k if same else 0)
+            except IOError as e:
+                messagebox.showerror("Open image", str(e), parent=self._dlg_parent())
+                return
+            if k is None:
+                return
+            path = frame_path(path, k)
         if not self._load_image_file(path):
             messagebox.showerror("Open image", f"Cannot read the image:\n{path}", parent=self._dlg_parent())
             return
@@ -2484,6 +2927,10 @@ class CameraCalibrationNode(BaseNode):
         return (nu, nv) if math.hypot(nu - u, nv - v) <= 8 else (u, v)
 
     def _on_image_click(self, u: float, v: float, hit) -> None:
+        if not self._click_var.get():
+            if self._mouse_var is not None:
+                self._mouse_var.set("Clicks in the image are OFF -- tick 'Click in image' (Points tab) to edit points.")
+            return
         if self._show is not None:
             if self._mouse_var is not None:
                 self._mouse_var.set("Board images are not edited by clicks -- press 'Points image' to edit points.")
@@ -2500,15 +2947,22 @@ class CameraCalibrationNode(BaseNode):
         sel = self._sheet.selected if self._sheet else []
         if self._mode_var.get() == "line":
             group = self._line_var.get().strip() or "L1"
-            self._line_var.set(group)
             k = sum(1 for r in self.rows if r["line"] == group) + 1
             name = f"{group}_{k:02d}"
+            if not self._confirm_edit(f"Add the point {name} of line {group} at ({u:.2f}, {v:.2f})?"):
+                return
+            self._line_var.set(group)
             self.rows.append(new_row(self._new_id(), name, u=u, v=v, line=group))
             self._changed()
             self._sheet and self._sheet.select([len(self.rows) - 1])
             return
         if len(sel) == 1:
             i = sel[0]
+            r = self.rows[i]
+            old = (f"from ({r['u']:.2f}, {r['v']:.2f}) " if math.isfinite(r["u"]) and math.isfinite(r["v"])
+                   else "")
+            if not self._confirm_edit(f"Set the image point of {r['name']} {old}to ({u:.2f}, {v:.2f})?"):
+                return
             self.rows[i]["u"], self.rows[i]["v"] = u, v
             nxt = next((j for j in range(i + 1, len(self.rows))
                         if not math.isfinite(self.rows[j]["u"]) and self.rows[j]["use"]), None)
@@ -2516,18 +2970,39 @@ class CameraCalibrationNode(BaseNode):
             if self._sheet is not None:
                 self._sheet.select([nxt] if nxt is not None else [])
             return
-        self.rows.append(new_row(self._new_id(), self._next_name(), u=u, v=v))
+        name = self._next_name()
+        if not self._confirm_edit(f"Add a new row {name} with the image point ({u:.2f}, {v:.2f})?"):
+            return
+        self.rows.append(new_row(self._new_id(), name, u=u, v=v))
         self._changed()
         if self._sheet is not None:
             self._sheet.select([len(self.rows) - 1])
 
+    def _confirm_edit(self, question: str) -> bool:
+        """Ask before a click / drag in the image changes the table (a stray
+        click cannot be undone); always yes when 'ask first' is off."""
+        if not self._ask_edit_var.get():
+            return True
+        return bool(messagebox.askyesno("Change the point table", question + "\n\n(Untick 'ask first' in the Points "
+                                        "tab to stop asking.)", parent=self._dlg_parent()))
+
     def _on_image_drag(self, i: int, u: float, v: float, done: bool) -> None:
-        if not (0 <= i < len(self.rows)) or self._show is not None:
+        if not (0 <= i < len(self.rows)) or self._show is not None or not self._click_var.get():
             return
         if done and self._snap_var.get():
             u, v = self._snap(u, v)
-        self.rows[i]["u"], self.rows[i]["v"] = u, v
+        r = self.rows[i]
+        start = getattr(self, "_drag_start", None)
+        if start is None or start[0] != r["id"]:
+            start = self._drag_start = (r["id"], r["u"], r["v"])       # where the point was before the drag
+        r["u"], r["v"] = u, v
         if done:
+            self._drag_start = None
+            if not self._confirm_edit(f"Move {r['name']} from ({start[1]:.2f}, {start[2]:.2f}) to "
+                                      f"({u:.2f}, {v:.2f})?"):
+                r["u"], r["v"] = start[1], start[2]                    # put it back
+                self._redraw_image()
+                return
             self._changed()
             if self._sheet is not None:
                 self._sheet.select([i])
@@ -2542,8 +3017,8 @@ class CameraCalibrationNode(BaseNode):
 
     def _hit_point(self, x: float, y: float):
         iv = self._iv
-        if iv is None or iv.view is None or self._show is not None:
-            return None
+        if iv is None or iv.view is None or self._show is not None or not self._click_var.get():
+            return None                       # no point to grab: a drag pans
         best, best_d = None, 8.0
         for i, r in enumerate(self.rows):
             if math.isfinite(r["u"]) and math.isfinite(r["v"]):
@@ -2624,7 +3099,7 @@ class CameraCalibrationNode(BaseNode):
         gain = self._gain()
         ev, em, res = self._eval, self._eval_map, self._res
         sel = set(self._sheet.selected) if self._sheet else set()
-        infos = self._infos if len(self._infos) == len(self.rows) else [classify_row(r) for r in self.rows]
+        infos = self._infos if len(self._infos) == len(self.rows) else self._classify_all(self.rows)
         self._draw_grids(c, ts, "points", res.get("points_pose") if res is not None else None)
 
         if ev is not None and em is not None and em["pi"] is not None:
@@ -2654,7 +3129,7 @@ class CameraCalibrationNode(BaseNode):
                 R, _ = cv2.Rodrigues(rv)
                 for k, i in enumerate(pt_rows):
                     ax = infos[i]["axis"]
-                    if ax is None or not np.all(np.isfinite(objs[k])):
+                    if ax is None or not np.all(np.isfinite(objs[k])) or not self._row_shown(self.rows[i]):
                         continue
                     s = np.linspace(-0.5, 0.5, 41) * max(ext, 1e-6)
                     seg = np.repeat(objs[k][None], len(s), axis=0)
@@ -2669,14 +3144,13 @@ class CameraCalibrationNode(BaseNode):
             if self._show_proj_var.get():
                 for k, i in enumerate(pt_rows):
                     pr = ev.projected[pi][k]
-                    if not np.all(np.isfinite(pr)):
+                    if not np.all(np.isfinite(pr)) or not (i in sel or self._row_shown(self.rows[i])):
                         continue
                     p = np.array([self.rows[i]["u"], self.rows[i]["v"]])
                     q = p + (pr - p) * gain
                     c.create_line(*ts(*p), *ts(*q), fill=PROJ_COLOR, width=2, tags="ov")
-                    X, Y = ts(*pr)
-                    c.create_line(X - 5, Y, X + 6, Y, fill=PROJ_COLOR, tags="ov")
-                    c.create_line(X, Y - 5, X, Y + 6, fill=PROJ_COLOR, tags="ov")
+                    X, Y = ts(*pr)                       # projected point: 'o'
+                    c.create_oval(X - 4, Y - 4, X + 4, Y + 4, outline=PROJ_COLOR, width=1.5, tags="ov")
 
         names = self._show_names_var.get()
         for i, (r, info) in enumerate(zip(self.rows, infos)):
@@ -2684,9 +3158,10 @@ class CameraCalibrationNode(BaseNode):
                 continue
             X, Y = ts(r["u"], r["v"])
             col = KIND_COLORS[info["kind"]]
-            if i in sel:
+            if i in sel or not self._row_shown(r):
                 continue
-            c.create_oval(X - 4, Y - 4, X + 4, Y + 4, outline=col, width=2, tags="ov")
+            c.create_line(X - 5, Y, X + 6, Y, fill=col, width=2, tags="ov")       # picked point: '+'
+            c.create_line(X, Y - 5, X, Y + 6, fill=col, width=2, tags="ov")
             if names:
                 c.create_text(X + 6, Y - 6, text=r["name"], anchor="sw", fill=col, font=("Arial", 7), tags="ov")
         for i in sel:
@@ -2701,7 +3176,10 @@ class CameraCalibrationNode(BaseNode):
                 c.create_line(X + a, Y + b, X + cc, Y + d, fill=SELECT_COLOR, tags="ov")
             c.create_text(X + 11, Y - 11, text=r["name"], anchor="sw", fill=SELECT_COLOR,
                           font=("Arial", 8, "bold"), tags="ov")
-        if self._mode_var.get() == "line":
+        if not self._click_var.get():
+            c.create_text(8, 8, anchor="nw", fill="#bbbbbb", font=("Arial", 9, "bold"), tags="ov",
+                          text="Clicks are off (Points tab: 'Click in image')")
+        elif self._mode_var.get() == "line":
             c.create_text(8, 8, anchor="nw", fill=CURVE_COLOR, font=("Arial", 9, "bold"), tags="ov",
                           text=f"Line mode: clicks add points to line {self._line_var.get()}")
         elif sel and len(sel) == 1:
@@ -2736,7 +3214,7 @@ class CameraCalibrationNode(BaseNode):
 
     def _prepare_solve(self) -> dict:
         """The solve plan, or raises ValueError with a message for the user."""
-        self._infos = [classify_row(r) for r in self.rows]
+        self._infos = self._classify_all(self.rows)
         size = self._image_size()
         if size is None:
             raise ValueError("The image size is unknown: connect / open the image, or type the size in the "
@@ -2767,8 +3245,7 @@ class CameraCalibrationNode(BaseNode):
                              f"points image is {size[0]} x {size[1]}: they must come from the same camera "
                              f"setting (same size).")
         if pts is None and not cbs:
-            raise ValueError("Nothing to solve: fill the Points table and / or detect and check chessboard "
-                             "images (and tick them under 'Use').")
+            raise ValueError(self._nothing_to_solve_text())
         try:
             prob = self._make_problem(([pts[0]] if pts else []) + [v for _p, v in cbs])
         except ValueError:
@@ -2778,6 +3255,44 @@ class CameraCalibrationNode(BaseNode):
         return {"prob": prob, "pts": None if pts is None else True, "pt_rows": pts[1] if pts else [],
                 "cb_paths": [p for p, _v in cbs], "mode": self._combine_var.get(),
                 "user_init": self._user_initial()}
+
+    def _solve_where(self) -> str:
+        """' in <camera>' for messages (a node with several cameras says which)."""
+        return ""
+
+    def _nothing_to_solve_text(self) -> str:
+        """Why no row of the table and no board image can be used -- with the
+        counts, so the user sees what to fix."""
+        lines = [f"Nothing to solve{self._solve_where()}:"]
+        if not self._use_points_var.get():
+            lines.append("- 'Use: point table' is not ticked (Solve tab).")
+        else:
+            infos = self._infos if len(self._infos) == len(self.rows) else self._classify_all(self.rows)
+            kinds = [i["kind"] for i in infos]
+            n_net = sum(1 for i in infos if i["msg"].startswith("network point"))
+            counts = (
+                (sum(1 for k in kinds if k == "unpicked"),
+                 "row(s) have no image point (u, v) in THIS image -- select a row, tick 'Click in image' and click "
+                 "the point" + (" (or were they clicked in another camera?)" if self._solve_where() else "")),
+                (sum(1 for r in self.rows if not r["use"]), "row(s) have 'use' unticked"),
+                (sum(1 for r, k in zip(self.rows, kinds) if k in ("point", "unknown", "line") and r["weight"] <= 0),
+                 "row(s) have weight 0"),
+                (sum(1 for k in kinds if k == "invalid"), "row(s) are invalid (red cells; see the messages under the "
+                                                          "table)"),
+                (n_net, "row(s) have 2 or 3 '?' coordinates: they are solved by the Network tab (all cameras "
+                        "together), not by Solve"))
+            if not self.rows:
+                lines.append("- the Points table is empty.")
+            for n, text in counts:
+                if n:
+                    lines.append(f"- {n} of {len(self.rows)} {text}.")
+        if not self._cb:
+            lines.append("- no chessboard images detected (Chessboard tab).")
+        elif not self._use_cb_var.get():
+            lines.append("- 'Use: chessboard images' is not ticked (Solve tab).")
+        elif not self._cb_use:
+            lines.append("- no chessboard image is checked (Chessboard tab, 'use' column).")
+        return "\n".join(lines)
 
     def _schedule_route_text(self) -> None:
         if self._route_after is not None or self._route_var is None:
@@ -3269,15 +3784,15 @@ class CameraCalibrationNode(BaseNode):
         b.pack(side="left")
         add_tooltip(b, "Add one more grid (up to 12).")
         cbx = tk.Checkbutton(bar, text="show grids", variable=self._grids_on_var, font=("Arial", 8),
-                             command=self._redraw_image)
+                             command=self._grids_changed)
         cbx.pack(side="left", padx=(8, 0))
-        add_tooltip(cbx, "Draw (or hide) all grids.")
+        add_tooltip(cbx, "Draw (or hide) all grids, in the Image view and in the 3D view.")
         lbl = tk.Label(bar, text="  line width", font=("Arial", 8))
         lbl.pack(side="left")
-        sp = tk.Spinbox(bar, from_=1, to=5, width=3, textvariable=self._grid_width_var, command=self._redraw_image)
+        sp = tk.Spinbox(bar, from_=1, to=5, width=3, textvariable=self._grid_width_var, command=self._grids_changed)
         sp.pack(side="left")
-        add_tooltip(lbl, "Width of the grid lines on the screen (pixels).")
-        add_tooltip(sp, "Width of the grid lines on the screen (pixels).")
+        add_tooltip(lbl, "Width of the grid lines on the screen (pixels), in the Image and the 3D view.")
+        add_tooltip(sp, "Width of the grid lines on the screen (pixels), in the Image and the 3D view.")
         self._grid_frame = tk.Frame(tab)
         self._grid_frame.pack(fill="x")
         self._grid_msg_var = tk.StringVar()
@@ -3329,7 +3844,7 @@ class CameraCalibrationNode(BaseNode):
             rm.grid(row=r, column=col + 1)
             add_tooltip(rm, "Remove this grid.")
             g["_vars"] = vars_
-        self._redraw_image()
+        self._grids_changed()
 
     def _on_add_grid(self) -> None:
         if len(self._grids) >= 12:
@@ -3347,15 +3862,23 @@ class CameraCalibrationNode(BaseNode):
             del self._grids[k]
             self._build_grid_rows()
 
+    def _grids_changed(self) -> None:
+        """A grid setting changed: redraw the Image view, and the shown right-side view."""
+        self._redraw_image()
+        if self._right_tab() == "3D":
+            self._update_3d()
+        elif self._right_tab() == "Undistort" and self._und_iv is not None:
+            self._und_iv.render()
+
     def _on_grid_edit(self, k: int) -> None:
         if not (0 <= k < len(self._grids)):
             return
         g = self._grids[k]
         for key, var in g.get("_vars", {}).items():
             g[key] = bool(var.get()) if key == "on" else var.get().strip()
-        self._redraw_image()
+        self._grids_changed()
 
-    def _grid_lines(self, g: dict, pose, K, D) -> list:
+    def _grid_lines(self, g: dict, pose, K, D, size=None) -> list:
         xs, ys, zs = (cbs.parse_number_list(g[k]) for k in ("xs", "ys", "zs"))
         for axis, key, vals in (("X", "xs", xs), ("Y", "ys", ys), ("Z", "zs", zs)):
             if vals is None:
@@ -3366,17 +3889,17 @@ class CameraCalibrationNode(BaseNode):
         if n_lines > 3000:
             raise ValueError(f"grid {g['name']}: {n_lines} lines are too many (at most 3000)")
         key = (g["xs"], g["ys"], g["zs"], tuple(np.ravel(pose[0])), tuple(np.ravel(pose[1])),
-               tuple(np.ravel(K)), tuple(np.ravel(D)))
+               tuple(np.ravel(K)), tuple(np.ravel(D)), None if size is None else tuple(size))
         hit = self._grid_cache.get(key)
         if hit is None:
-            hit = ce.project_grid(xs, ys, zs, pose[0], pose[1], K, D)
+            hit = ce.project_grid(xs, ys, zs, pose[0], pose[1], K, D, size=size)
             if len(self._grid_cache) > 64:
                 self._grid_cache.clear()
             self._grid_cache[key] = hit
         return hit
 
     def _draw_grids(self, c, ts, frame: str, pose) -> None:
-        if not self._grids_on_var.get() or self._res is None or pose is None:
+        if not self._shows("image", "grids") or self._res is None or pose is None:
             if getattr(self, "_grid_msg_var", None) is not None:
                 self._grid_msg_var.set("" if self._res is not None or not self._grids else
                                        "Grids are drawn after a Solve (they need the camera).")
@@ -3396,14 +3919,15 @@ class CameraCalibrationNode(BaseNode):
                     msgs.append(f"grid {g['name']}: {bad[0]} values '{g[bad[0].lower() + 's']}' cannot be read "
                                 f"-- use a list '0 50 120' or start:step:stop '0:100:1000'")
                 continue
+            size = self._cb_size() if frame == "board" else self._image_size()
             try:
-                lines = self._grid_lines(g, pose, K, D)
+                lines = self._grid_lines(g, pose, K, D, size)
             except ValueError as e:
                 msgs.append(str(e))
                 continue
             for pl in lines:
-                if len(pl) >= 2 and np.all(np.isfinite(pl)):
-                    c.create_line(*[q for p in pl for q in ts(*p)], fill=GRID_COLORS.get(g["color"], "#00e5ff"),
+                for run in visible_runs(pl, size):            # segments with both ends outside the image: not drawn
+                    c.create_line(*[q for p in run for q in ts(*p)], fill=GRID_COLORS.get(g["color"], "#00e5ff"),
                                   width=width, tags="ov")
         if getattr(self, "_grid_msg_var", None) is not None:
             self._grid_msg_var.set("\n".join(msgs))
@@ -3579,7 +4103,10 @@ class CameraCalibrationNode(BaseNode):
                "(red = the image shown in the Image view). OpenCV's board Z axis points AWAY from the "
                "camera, so the cameras are on the -Z side.\n"
                "camera frame: one camera at the origin; every checked board, and the points image's object "
-               "points, where that camera saw them (each from its own shot).")
+               "points, where that camera saw them (each from its own shot).\n"
+               "Grids (Grids tab, the checked ones) are drawn too: 'points' grids in the points image and "
+               "camera frame, 'board' grids in the board frame and, in the camera frame, on the board shown "
+               "in the Image view.")
         add_tooltip(lbl, tip)
         add_tooltip(cb, tip)
         lbl = tk.Label(bar, text="perspective", font=("Arial", 8))
@@ -3633,9 +4160,10 @@ class CameraCalibrationNode(BaseNode):
                 scene.append(("dot", objs[known], KIND_COLORS["point"], 3))
             if unk:
                 scene.append(("dot", objs[unk], KIND_COLORS["unknown"], 4))
-            if len(objs) <= 80 and self._show_names_var.get():
+            if len(objs) <= 80 and self._shows("3d", "names"):
                 scene += [("text", objs[k], self.rows[i]["name"], "#555555") for k, i in enumerate(em["pt_rows"])]
             scene += frustum_lines(R, pp[1], K, size, cam * ext, "#d62728", 2)
+            scene += self._grid_scene("points")
             return scene, ""
         if not self._cb or not res["cb_poses"]:
             return [], "No board poses in this result (no checked board images were used)."
@@ -3662,6 +4190,7 @@ class CameraCalibrationNode(BaseNode):
                 col = "#d62728" if cur else ("#b07800" if p == self._world else "#6a3f9e")
                 scene += frustum_lines(R, res["cb_poses"][p][1], K, size, cam * ext * 0.5, col, 2 if cur else 1)
                 scene.append(("text", centers[k], str(k + 1), col))
+            scene += self._grid_scene("board")
             return scene, ""
         # camera frame: X right, Z = optical axis shown horizontal, image up = up
         M = np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
@@ -3683,10 +4212,44 @@ class CameraCalibrationNode(BaseNode):
             X = (objs @ R.T + np.asarray(pp[1], float)) @ M.T
             scene.append(("dot", X, KIND_COLORS["point"], 3))
             pts_all.append(X)
+            scene += self._grid_scene("points", R, pp[1], M)
+        if self._show in res["cb_poses"]:                  # board grids: on the board shown in the Image view
+            R, _ = cv2.Rodrigues(np.asarray(res["cb_poses"][self._show][0], float))
+            scene += self._grid_scene("board", R, res["cb_poses"][self._show][1], M)
         ext = float(np.max(np.ptp(np.vstack(pts_all), axis=0))) or 1.0
         scene += frustum_lines(np.eye(3), np.zeros(3), K, size, cam * ext, "#222222", 2, M=M)
         scene += axes_lines(np.zeros(3), 0.12 * ext, M=M)
         return scene, ""
+
+    def _grid_scene(self, frame: str, R=None, t=None, M=None) -> list:
+        """Scene lines of the checked grids of `frame` ('points' / 'board'),
+        in their own coordinates, or moved by (R, t) and the display transform
+        M -- the same lines the Image view draws (Grids tab)."""
+        if not self._shows("3d", "grids"):
+            return []
+        try:
+            width = max(1, min(5, int(self._grid_width_var.get())))
+        except (ValueError, tk.TclError):
+            width = 1
+        out = []
+        for g in self._grids:
+            if not g.get("on") or g.get("frame") != frame:
+                continue
+            vals = [cbs.parse_number_list(g[k]) for k in ("xs", "ys", "zs")]
+            if any(v is None for v in vals):
+                continue                                  # the Grids tab reports the error
+            segs = ce.grid_segments(*vals)
+            if len(segs) > 3000:
+                continue
+            color = GRID_COLORS.get(g.get("color"), "#00e5ff")
+            for a, b in segs:
+                P = np.array([a, b])
+                if R is not None:
+                    P = P @ np.asarray(R, float).T + np.asarray(t, float).reshape(3)
+                if M is not None:
+                    P = P @ M.T
+                out.append(("line", P, color, width))
+        return out
 
     def _update_3d(self, refit: bool = False) -> None:
         if self._v3 is None:
@@ -3708,11 +4271,8 @@ class CameraCalibrationNode(BaseNode):
                "1 = keep every source pixel (black, curved borders).")
         add_tooltip(lbl, tip)
         add_tooltip(sc, tip)
-        cbx = tk.Checkbutton(bar, text="points and straight lines", variable=self._und_pts_var, font=("Arial", 8),
-                             command=lambda: self._und_iv and self._und_iv.render())
-        cbx.pack(side="left", padx=(8, 0))
-        add_tooltip(cbx, "Draw the measured points without distortion. Line points should now lie on a STRAIGHT "
-                         "line (drawn through them); the largest distance is shown below.")
+        tk.Frame(bar, width=8).pack(side="left")
+        self._pack_view_checks(tab, bar, "undistort", lambda: self._und_iv and self._und_iv.render())
         self._und_info_var = tk.StringVar()
         tk.Label(tab, textvariable=self._und_info_var, font=("Consolas", 8), fg="#555555", anchor="w",
                  justify="left").pack(fill="x")
@@ -3769,8 +4329,6 @@ class CameraCalibrationNode(BaseNode):
         if w > 0 and h > 0:
             c.create_rectangle(*ts(x - 0.5, y - 0.5), *ts(x + w - 0.5, y + h - 0.5), outline="#ffffff",
                                dash=(4, 4), tags="ov")
-        if not self._und_pts_var.get():
-            return
 
         def und(pts):
             p = np.asarray(pts, float).reshape(-1, 1, 2)
@@ -3778,20 +4336,25 @@ class CameraCalibrationNode(BaseNode):
                                            (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 50, 1e-10)).reshape(-1, 2)
         if self._show is not None:
             cand = next((q for q in self._cb["cands"] if q["path"] == self._show), None) if self._cb else None
-            if cand is not None:
+            if cand is not None and self._shows("undistort", "points"):
                 for X, Y in (ts(*q) for q in und(cand["corners"].reshape(-1, 2))):
                     c.create_oval(X - 2.5, Y - 2.5, X + 2.5, Y + 2.5, outline="#3ddc84", tags="ov")
             return
-        pts = [(i, r) for i, r in enumerate(self.rows) if math.isfinite(r["u"]) and math.isfinite(r["v"]) and r["use"]]
+        self._draw_und_extras(c, ts, st, und)
+        pts = [(i, r) for i, r in enumerate(self.rows) if math.isfinite(r["u"]) and math.isfinite(r["v"]) and r["use"]
+               and self._row_shown(r, "undistort")]
         if not pts:
             return
         uv = und([(r["u"], r["v"]) for _i, r in pts])
+        names = self._shows("undistort", "names")
         for (i, r), q in zip(pts, uv):
             X, Y = ts(*q)
             col = KIND_COLORS[self._infos[i]["kind"]] if i < len(self._infos) else "#ffffff"
             c.create_oval(X - 3, Y - 3, X + 3, Y + 3, outline=col, width=2, tags="ov")
+            if names:
+                c.create_text(X + 6, Y - 6, text=r["name"], anchor="sw", fill=col, font=("Arial", 7), tags="ov")
         worst = []
-        for name in self._line_names():
+        for name in self._line_names() if self._shows("undistort", "lines") else ():
             q = np.array([uvk for (i, r), uvk in zip(pts, uv) if r["line"] == name])
             if len(q) < 2:
                 continue
@@ -3806,6 +4369,61 @@ class CameraCalibrationNode(BaseNode):
             worst.append(f"{name} {dist.max():.2f}")
         if worst:
             self._und_info_var.set(self._und_text + "\nlargest distance to the straight line (px): " + ", ".join(worst))
+
+    def _draw_und_extras(self, c, ts, st, und) -> None:
+        """Undistort view of the points image: the grids, the '?' axes and the
+        projections of the result -- without distortion, so the grid lines and
+        axes are straight (projected with the new camera matrix, no D)."""
+        res, ev, em = self._res, self._eval, self._eval_map
+        pose = res.get("points_pose") if res is not None else None
+        if pose is None:
+            return
+        rv, tv = (np.asarray(a, float).reshape(3) for a in pose)
+        img = self._shown_image()
+        size = (np.asarray(img).shape[1], np.asarray(img).shape[0]) if img is not None else None
+        nk, d0 = np.asarray(st["newK"], float), np.zeros(5)
+        if self._shows("undistort", "grids"):
+            try:
+                width = max(1, min(5, int(self._grid_width_var.get())))
+            except (ValueError, tk.TclError):
+                width = 1
+            for g in self._grids:
+                if not g["on"] or g["frame"] != "points":
+                    continue
+                try:
+                    lines = self._grid_lines(g, (rv, tv), nk, d0, size)
+                except ValueError:
+                    continue                              # the Grids tab reports it
+                for pl in lines:
+                    for run in visible_runs(pl, size):
+                        c.create_line(*[q for p in run for q in ts(*p)], fill=GRID_COLORS.get(g["color"], "#00e5ff"),
+                                      width=width, tags="ov")
+        if ev is None or em is None or em["pi"] is None:
+            return
+        pt_rows, pi = em["pt_rows"], em["pi"]
+        infos = self._infos if len(self._infos) == len(self.rows) else self._classify_all(self.rows)
+        if self._shows("undistort", "axes"):
+            objs = np.array([self._solved_obj(i) for i in pt_rows], dtype=float).reshape(-1, 3)
+            for k, i in enumerate(pt_rows):
+                ax = infos[i]["axis"]
+                if ax is None or not np.all(np.isfinite(objs[k])) or not self._row_shown(self.rows[i], "undistort"):
+                    continue
+                seg = axis_segment(objs[k], ax, objs)
+                px = project_in_front(seg, rv, tv, nk, d0)
+                if px is not None:
+                    c.create_line(*[q for p in px for q in ts(*p)], fill=KIND_COLORS["unknown"], width=1,
+                                  dash=(3, 4), tags="ov")
+        if self._shows("undistort", "projections"):
+            gain = self._gain()
+            ks = [k for k, i in enumerate(pt_rows) if self._row_shown(self.rows[i], "undistort")
+                  and np.all(np.isfinite(ev.projected[pi][k]))]
+            if ks:
+                pr = und([ev.projected[pi][k] for k in ks])
+                ms = und([(self.rows[pt_rows[k]]["u"], self.rows[pt_rows[k]]["v"]) for k in ks])
+                for p, q in zip(ms, pr):
+                    c.create_line(*ts(*p), *ts(*(p + (q - p) * gain)), fill=PROJ_COLOR, width=2, tags="ov")
+                    X, Y = ts(*q)
+                    c.create_oval(X - 4, Y - 4, X + 4, Y + 4, outline=PROJ_COLOR, width=1.5, tags="ov")
 
     # Sensitivity (leave one out)
     def _build_loo_tab(self, tab) -> None:
@@ -3871,7 +4489,7 @@ class CameraCalibrationNode(BaseNode):
             for i in base["pt_rows"]:
                 rows = [dict(r) for r in self.rows]
                 rows[i]["use"] = False
-                infos = [classify_row(r) for r in rows]
+                infos = self._classify_all(rows)
                 view, pt_rows, _lines, _iss = build_view(rows, infos)
                 if sum(1 for k in pt_rows if infos[k]["axis"] is None) < 4:
                     continue
@@ -4156,8 +4774,20 @@ class CameraCalibrationNode(BaseNode):
         items = [p for p in items if p.strip()]
         return items or None
 
-    def _cb_files(self) -> list:
+    def _cb_sources(self) -> list:
+        """The listed files as given (images and videos)."""
         return list(self._cb_pin_files) if self._cb_pin_files else list(self._cb_manual_files)
+
+    def _video_step(self) -> int:
+        try:
+            return max(1, int(float(self._det_vars["video_step"].get())))
+        except (ValueError, tk.TclError):
+            return 1
+
+    def _cb_files(self) -> list:
+        """The images to detect in: listed images, and every N-th frame of the
+        listed videos (frame paths 'clip.mp4::frame=k')."""
+        return expand_videos(self._cb_sources(), self._video_step(), self._abs)
 
     def _square_xy(self) -> tuple:
         """(square X, square Y): the board square's size along a board row
@@ -4212,12 +4842,26 @@ class CameraCalibrationNode(BaseNode):
     def _build_chessboard_tab(self, tab) -> None:
         top = tk.Frame(tab)
         top.pack(fill="x")
-        b = tk.Button(top, text="Add images...", font=("Arial", 8), command=self._on_add_cb_files)
+        b = tk.Button(top, text="Add video/images...", font=("Arial", 8), command=self._on_add_cb_files)
         b.pack(side="left")
-        add_tooltip(b, "Pick chessboard image files (used when nothing is connected to the 'files' input pin).")
+        add_tooltip(b, "Pick chessboard image files and / or videos (used when nothing is connected to the 'files' "
+                       "input pin). A video is used as its frames 0, N, 2N, ... ('video: every N'). Only the "
+                       "corners of each image / frame are kept, so long videos need little memory.")
         b = tk.Button(top, text="Clear list", font=("Arial", 8), command=self._on_clear_cb_files)
         b.pack(side="left", padx=(3, 0))
         add_tooltip(b, "Forget the picked image files (not the detections).")
+        lbl = tk.Label(top, text="  video: every", font=("Arial", 8))
+        lbl.pack(side="left")
+        e = tk.Entry(top, textvariable=self._det_vars["video_step"], width=4, justify="right")
+        e.pack(side="left")
+        tip = ("Videos (picked or at the 'files' pin) are used as their frames 0, N, 2N, ... -- every N-th frame.\n"
+               "Recommended: about half the frame rate to the frame rate (1-2 frames per second of video), e.g. "
+               "15 for 30 fps: neighbouring frames of a slowly moved board are nearly the same.\n"
+               "Too small: Detect takes long (every taken frame is decoded and searched) and the list fills with "
+               "near-duplicates.\nToo large: good board poses between the taken frames are missed.")
+        add_tooltip(lbl, tip)
+        add_tooltip(e, tip)
+        tk.Label(top, text="frames", font=("Arial", 8)).pack(side="left")
         self._cb_files_var = tk.StringVar()
         tk.Label(top, textvariable=self._cb_files_var, font=("Arial", 8), fg="#555555").pack(side="left", padx=6)
 
@@ -4828,16 +5472,24 @@ class CameraCalibrationNode(BaseNode):
     def _update_cb_files_label(self) -> None:
         if self._cb_files_var is None:
             return
+        src = self._cb_sources()
+        n_vid = sum(1 for p in src if is_video_file(p))
+        more = ""
+        if n_vid:
+            n_frames = len(self._cb_files()) - (len(src) - n_vid)
+            more = f" ({n_vid} video{'s' if n_vid > 1 else ''}: {n_frames} frames taken)"
         if self._cb_pin_files:
-            self._cb_files_var.set(f"{len(self._cb_pin_files)} files from the 'files' input pin")
+            self._cb_files_var.set(f"{len(src)} files from the 'files' input pin{more}")
         elif self._cb_manual_files:
-            self._cb_files_var.set(f"{len(self._cb_manual_files)} picked files")
+            self._cb_files_var.set(f"{len(src)} picked files{more}")
         else:
-            self._cb_files_var.set("no files: connect 'files' or 'Add images...'")
+            self._cb_files_var.set("no files: connect 'files' or 'Add video/images...'")
 
     def _on_add_cb_files(self) -> None:
-        paths = self.ask_open_filenames(parent=self._dlg_parent(), title="Chessboard images", filetypes=[
-            ("Images", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"), ("All files", "*.*")])
+        videos = " ".join("*" + x for x in VIDEO_EXTS)
+        paths = self.ask_open_filenames(parent=self._dlg_parent(), title="Chessboard images / videos", filetypes=[
+            ("Images and videos", _IMAGE_TYPES + " " + videos), ("Images", _IMAGE_TYPES), ("Videos", videos),
+            ("All files", "*.*")])
         if paths:
             known = set(self._cb_manual_files)
             self._cb_manual_files += [os.path.normpath(p) for p in paths if os.path.normpath(p) not in known]
@@ -4868,7 +5520,7 @@ class CameraCalibrationNode(BaseNode):
         files = self._cb_files()
         if not files:
             messagebox.showinfo("Detect", "Connect chessboard images to the 'files' input pin, or press "
-                                          "'Add images...'.", parent=self._dlg_parent())
+                                          "'Add video/images...'.", parent=self._dlg_parent())
             return
         try:
             ncol, nrow = int(self._det_vars["ncol"].get()), int(self._det_vars["nrow"].get())
@@ -4893,6 +5545,8 @@ class CameraCalibrationNode(BaseNode):
         state = {"cancel": threading.Event(), "done": 0, "found": 0, "total": len(files),
                  "results": None, "error": None, "finished": False, "cfg": cfg}
         job = {"paths": [self._abs(p) for p in files], "indices": list(range(len(files))), "cfg": cfg}
+        for video in {split_frame_path(p)[0] for p in job["paths"] if split_frame_path(p)[1] is not None}:
+            ui_video_reader(video)            # index it in the background: showing frames later is fast
         self._cb_state = state
         threading.Thread(target=_detect_worker, args=(job, state), daemon=True).start()
         self._set_detecting(True)
@@ -5171,22 +5825,27 @@ class CameraCalibrationNode(BaseNode):
             except tk.TclError:
                 pass
         top = tk.Toplevel(self._dlg_parent())
-        top.title("Camera Calibration - Help")
+        top.title(f"{self.DISPLAY_NAME} - Help")
         top.geometry("780x680")
         txt = tk.Text(top, font=("Consolas", 9), wrap="word", padx=8, pady=6)
         vsb = ttk.Scrollbar(top, orient="vertical", command=txt.yview)
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", HELP_TEXT)
+        txt.insert("1.0", self.HELP_TEXT)
         txt.configure(state="disabled")
         top.bind("<Escape>", lambda _e: top.destroy())
         self._help_popup = top
 
     def get_help_text(self) -> str:
-        return HELP_TEXT
+        return self.HELP_TEXT
 
     # ── project ────────────────────────────────────────────────────────────
+    def _data_name(self, name: str) -> str:
+        """Name of an array entry in the project's Data sheet (a subclass with
+        several cameras makes it unique per camera)."""
+        return name
+
     def _cb_pack(self) -> dict:
         """Detections as arrays (rank order); pick_dist -1 = not ranked."""
         cands = self._cb["cands"]
@@ -5355,8 +6014,10 @@ class CameraCalibrationNode(BaseNode):
             "image_path": self._image_path,
             "view": {"names": bool(self._show_names_var.get()), "proj": bool(self._show_proj_var.get()),
                      "lines": bool(self._show_lines_var.get()), "axes": bool(self._show_axes_var.get()),
+                     "show": {k: bool(v.get()) for k, v in self._show_cat_vars.items()},
                      "gain": self._gain_var.get(), "snap": bool(self._snap_var.get()),
-                     "line": self._line_var.get()},
+                     "line": self._line_var.get(), "click": bool(self._click_var.get()),
+                     "ask_edit": bool(self._ask_edit_var.get())},
         }
         params["cb_settings"] = {
             "det": {k: v.get() for k, v in self._det_vars.items()},
@@ -5378,11 +6039,11 @@ class CameraCalibrationNode(BaseNode):
         # Everything goes into the project file: the detections (exact) and a
         # settings search's results in its Data sheet (project_data).
         if self._cb:
-            params["cb_data"] = project_data.put_arrays(self, "chessboard", self._cb_pack())
+            params["cb_data"] = project_data.put_arrays(self, self._data_name("chessboard"), self._cb_pack())
         if self._search is not None:
             meta, arrays = self._search_pack()
             params["search_result"] = meta
-            params["search_data"] = project_data.put_arrays(self, "search", arrays)
+            params["search_data"] = project_data.put_arrays(self, self._data_name("search"), arrays)
         if self._res is not None:
             params["result"] = self._res_to_params(self._res, cb_index)
         # Every run with its full result (poses ...), so 'Restore' works after loading too.
@@ -5434,9 +6095,14 @@ class CameraCalibrationNode(BaseNode):
         self._show_proj_var.set(bool(view.get("proj", True)))
         self._show_lines_var.set(bool(view.get("lines", True)))
         self._show_axes_var.set(bool(view.get("axes", True)))
+        shown = view.get("show") if isinstance(view.get("show"), dict) else {}
+        for k, v in self._show_cat_vars.items():
+            v.set(bool(shown.get(k, True)))
         self._gain_var.set(str(view.get("gain", "10")))
         self._snap_var.set(bool(view.get("snap", False)))
         self._line_var.set(str(view.get("line", "L1")))
+        self._click_var.set(bool(view.get("click", False)))
+        self._ask_edit_var.set(bool(view.get("ask_edit", True)))
         self._image_path = str(params.get("image_path", "") or "")
         self._file_image = None
         if self._image_path and not self._load_image_file(self._image_path):

@@ -113,9 +113,49 @@ def plan_targets(kind: str, paths: list, indices: list, dest: str, naming: dict)
     return out
 
 
+def _exif_orientation(path: str) -> int:
+    """EXIF Orientation tag (1-8) of an image file; 1 when there is none."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            value = int(im.getexif().get(0x0112, 1))
+        return value if 1 <= value <= 8 else 1
+    except Exception:
+        return 1
+
+
+def _apply_orientation(img, orientation: int):
+    """Turn / mirror the stored pixels the way the EXIF tag says they are
+    shown (as cv2.imread does), e.g. 6 = rotate 90 degrees clockwise."""
+    if orientation == 2:
+        return cv2.flip(img, 1)
+    if orientation == 3:
+        return cv2.rotate(img, cv2.ROTATE_180)
+    if orientation == 4:
+        return cv2.flip(img, 0)
+    if orientation == 5:
+        return cv2.transpose(img)
+    if orientation == 6:
+        return cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+    if orientation == 7:
+        return cv2.flip(cv2.transpose(img), -1)
+    if orientation == 8:
+        return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return img
+
+
 def _read_image(path: str):
+    """The image AS SHOWN: IMREAD_UNCHANGED keeps 16-bit depth and alpha but
+    ignores the EXIF orientation tag (cameras store a portrait photo as
+    landscape pixels + 'rotate 90'), so the tag is applied here. The new
+    file has no tag, so without this it would come out turned -- unlike
+    the frame the Image Sequence / Mesh Template Track nodes show
+    (cv2.imread applies the tag)."""
     buf = np.fromfile(path, dtype=np.uint8)
-    return cv2.imdecode(buf, cv2.IMREAD_UNCHANGED) if buf.size else None
+    img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED) if buf.size else None
+    if img is None:
+        return None
+    return _apply_orientation(img, _exif_orientation(path))
 
 
 def _write_image(img, target: str, jpeg_quality: int) -> None:

@@ -8,20 +8,169 @@ unchanged from the retired Chessboard Calibration node
 Corner layout: cv2.findChessboardCorners with patternSize=(ncol, nrow)
 returns the corners row-major -- (nrow, ncol, 2) after _reshape_corners --
 re-indexed to one canonical order by canonicalize_corners().
+
+Video frames: frame k of a video is named by the path "video.mp4::frame=k"
+(frame_path / split_frame_path). Only the corners of a frame are kept, never
+its pixels, so a video of thousands of frames costs little memory: frames are
+decoded one at a time when they are detected or shown. Background jobs read
+the frames of a video strictly in frame order with their own reader
+(FrameSource) -- exact, since seeking in a video is not reliable; the UI
+reads single frames through a shared reader that indexes the video in the
+background (video_frame_reader.py) so later jumps are fast and verified.
 """
 
 from __future__ import annotations
 
 import math
+import os
+import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import cv2
 import numpy as np
 
+from node_editor.video_frame_reader import VIDEO_EXTS, VideoFrameReader
+
+FRAME_SEP = "::frame="
+
+
+def frame_path(video: str, k: int) -> str:
+    """The name of frame k (0-based) of a video."""
+    return f"{video}{FRAME_SEP}{int(k)}"
+
+
+def split_frame_path(path: str) -> tuple:
+    """(video path, frame index) of a frame path, (path, None) otherwise."""
+    path = str(path)
+    if FRAME_SEP in path:
+        video, k = path.rsplit(FRAME_SEP, 1)
+        try:
+            return video, int(k)
+        except ValueError:
+            pass
+    return path, None
+
+
+def is_video_file(path: str) -> bool:
+    return split_frame_path(path)[1] is None and os.path.splitext(str(path))[1].lower() in VIDEO_EXTS
+
+
+_count_cache: dict = {}
+_ui_readers: OrderedDict = OrderedDict()       # normalised video path -> VideoFrameReader (UI thread)
+
+
+def video_frame_count(path: str) -> int:
+    """Frames of a video (exact once the UI reader has indexed it, else the
+    container's number); 0 if it cannot be opened."""
+    reader = _ui_readers.get(os.path.normcase(os.path.abspath(path)))
+    if reader is not None and reader.frame_count is not None:
+        return reader.frame_count
+    try:
+        key = (os.path.abspath(path), os.path.getmtime(path))
+    except OSError:
+        return 0
+    if key not in _count_cache:
+        cap = cv2.VideoCapture(path)
+        _count_cache[key] = max(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)) if cap.isOpened() else 0
+        cap.release()
+    return _count_cache[key]
+
+
+def expand_videos(paths: list, step: int, resolve=lambda p: p) -> list:
+    """Every video in `paths` replaced by its frames 0, step, 2 step ...
+    (frame paths); images stay. `resolve` makes a path absolute for opening."""
+    step = max(1, int(step))
+    out = []
+    for p in paths:
+        if is_video_file(p):
+            out += [frame_path(p, k) for k in range(0, video_frame_count(resolve(p)), step)]
+        else:
+            out.append(p)
+    return out
+
+
+def ui_video_reader(video: str):
+    """A shared reader for showing single frames (UI thread); the first use
+    starts indexing the video in the background. None if it cannot be opened."""
+    key = os.path.normcase(os.path.abspath(video))
+    reader = _ui_readers.get(key)
+    if reader is None:
+        try:
+            reader = VideoFrameReader(video, cache_size=2)
+        except Exception:
+            return None
+        threading.Thread(target=reader.build_index, daemon=True).start()
+        _ui_readers[key] = reader
+        while len(_ui_readers) > 3:
+            _ui_readers.popitem(last=False)[1].close()
+    _ui_readers.move_to_end(key)
+    return reader
+
+
+class FrameSource:
+    """Images and video frames for ONE background job (detection / search):
+    image files are read freely in parallel; the frames of a video are read
+    in the order they appear in `paths` (a call for a later frame waits until
+    the earlier ones of the same video were read), through a reader of this
+    job only, so the video is decoded forward once instead of seeking."""
+
+    def __init__(self, paths: list, cancel: threading.Event | None = None):
+        self.paths = [str(p) for p in paths]
+        self.cancel = cancel
+        self._cond = threading.Condition()
+        self._readers: dict = {}
+        self._prev: dict = {}                     # path index -> previous frame's index of its video
+        self._done: set = set()
+        last: dict = {}
+        for i, p in enumerate(self.paths):
+            video, k = split_frame_path(p)
+            if k is not None:
+                self._prev[i] = last.get(video)
+                last[video] = i
+
+    def gray(self, i: int):
+        path = self.paths[i]
+        video, k = split_frame_path(path)
+        if k is None:
+            return _read_gray(path)
+        prev = self._prev[i]
+        try:
+            with self._cond:
+                while prev is not None and prev not in self._done:
+                    if self.cancel is not None and self.cancel.is_set():
+                        return None
+                    self._cond.wait(0.2)
+                reader = self._readers.get(video)
+                if reader is None:
+                    try:
+                        reader = self._readers[video] = VideoFrameReader(video, cache_size=1)
+                    except Exception:
+                        return None
+            rgb = reader.read(k)
+            return None if rgb is None else cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        except Exception:
+            return None
+        finally:
+            with self._cond:
+                self._done.add(i)
+                self._cond.notify_all()
+
+    def close(self) -> None:
+        for reader in self._readers.values():
+            try:
+                reader.close()
+            except Exception:
+                pass
+        self._readers = {}
+
 
 # ══ Geometry / detection helpers (module-level, no Tk) ═══════════════════
 
 def _read_gray(path: str):
+    if split_frame_path(path)[1] is not None:
+        rgb = _read_rgb(path)
+        return None if rgb is None else cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     try:
         buf = np.fromfile(path, dtype=np.uint8)
         if buf.size == 0:
@@ -32,6 +181,13 @@ def _read_gray(path: str):
 
 
 def _read_rgb(path: str):
+    video, k = split_frame_path(path)
+    if k is not None:                             # a video frame (UI: shared, indexed reader)
+        reader = ui_video_reader(video)
+        try:
+            return None if reader is None else reader.read(k)
+        except Exception:
+            return None
     try:
         buf = np.fromfile(path, dtype=np.uint8)
         if buf.size == 0:
@@ -110,12 +266,14 @@ def build_object_grid(ncol: int, nrow: int, square_size: float) -> np.ndarray:
 
 
 def detect_chessboard(path: str, ncol: int, nrow: int, detect_flags: int,
-                      max_width: int, subpix_win: int, subpix_criteria) -> dict:
+                      max_width: int, subpix_win: int, subpix_criteria, gray=None) -> dict:
     """Detect + sub-pixel refine the board in one image. Never touches Tk;
     safe to call from a worker thread. Returns a dict; 'found' is False
-    if no board was detected (or the file could not be read).
+    if no board was detected (or the file could not be read). `gray`: the
+    image already read (else it is read from `path`).
     """
-    gray = _read_gray(path)
+    if gray is None:
+        gray = _read_gray(path)
     if gray is None:
         return {"path": path, "found": False, "error": "cannot read image"}
     h, w = gray.shape[:2]
@@ -236,12 +394,17 @@ def _detect_worker(job: dict, state: dict) -> None:
     try:
         cfg, paths, indices = job["cfg"], job["paths"], job["indices"]
         results: list = [None] * len(paths)
+        source = FrameSource(paths, state["cancel"])
 
         def task(k: int):
             if state["cancel"].is_set():
                 return k, None
-            r = detect_chessboard(paths[k], cfg["ncol"], cfg["nrow"], cfg["detect_flags"],
-                                  cfg["max_width"], cfg["subpix_win"], cfg["subpix_criteria"])
+            gray = source.gray(k)
+            if gray is None:
+                r = {"path": paths[k], "found": False, "error": "cannot read image"}
+            else:
+                r = detect_chessboard(paths[k], cfg["ncol"], cfg["nrow"], cfg["detect_flags"],
+                                      cfg["max_width"], cfg["subpix_win"], cfg["subpix_criteria"], gray=gray)
             r["source_index"] = int(indices[k])
             return k, r
 
@@ -253,6 +416,7 @@ def _detect_worker(job: dict, state: dict) -> None:
                 state["done"] += 1
                 if r is not None and r.get("found"):
                     state["found"] += 1
+        source.close()
         state["results"] = results
     except Exception as e:
         state["error"] = f"{type(e).__name__}: {e}"

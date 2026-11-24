@@ -114,3 +114,32 @@ def test_skip_existing_and_cancel(tmp_path):
     st["cancel"].set()
     fc.copy_worker("images", imgs, t, st)
     assert st["finished"] and st["done"] == 0
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_copies_keep_the_exif_orientation_of_the_original(tmp_path, orientation):
+    """A camera's portrait photo: landscape pixels + an EXIF 'rotate' tag.
+    The copy must look like the original as shown (cv2.imread -- what the
+    Image Sequence node reads), not turned."""
+    from PIL import Image
+    raw = np.zeros((60, 90, 3), np.uint8)
+    raw[:20, :30] = (255, 0, 0)                         # marks one corner: every turn / mirror differs
+    raw[40:, 70:] = (0, 255, 0)
+    img = Image.fromarray(raw)
+    exif = img.getexif()
+    exif[0x0112] = orientation
+    src = tmp_path / "photo.jpg"
+    img.save(src, exif=exif, quality=100, subsampling=0)
+    shown = cv2.imread(str(src))
+    out = tmp_path / "out"
+    out.mkdir()
+    for fmt in ("png", "jpg"):
+        t = fc.plan_targets("images", [str(src)], [0], str(out), {"mode": "original", "format": fmt})
+        st = _run("images", [str(src)], t, jpeg_quality=100)
+        assert st["errors"] == []
+        copy = cv2.imread(t[0][2])
+        assert copy.shape == shown.shape, (orientation, fmt, copy.shape, shown.shape)
+        if fmt == "png":
+            assert np.array_equal(copy, shown)                                   # lossless: identical
+        else:
+            assert np.abs(copy.astype(int) - shown.astype(int)).mean() < 3
