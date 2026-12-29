@@ -95,6 +95,20 @@ FILTERS (against grainy fields)
   A filter also lowers real narrow peaks. Say in a report which one was used,
   and take peak values from the unfiltered field or with a small window.
 
+HELD LOAD
+  While the load is held many photos show the same state. 'Save hold
+  medians ...' finds these holds, takes the median of each node's
+  displacement over all times of a hold, computes the strain again from it
+  with 'half window nodes', and writes files with one time per hold. Load
+  them in a second Surface Fields node. The loaded results stay as they are.
+  This takes random noise away without averaging over neighbours, so peaks
+  are kept. It does not remove errors that all photos share (calibration, a
+  buckle flattened by the matching). A hold: at least 'photos per hold'
+  times without a pause longer than 'hold gap', during which the most moving
+  part of the specimen stays within 'hold tolerance'. Track the photos of
+  the holds too, not only those taken while the specimen moves. The files
+  also have n_photos and drift (second minus first half of the hold).
+
 ARROWS
   For displacements only: the displacement drawn 'length factor' times
   longer. In the photo it is projected into the camera, on the flat view it
@@ -143,7 +157,8 @@ class SurfaceFieldsNode(FieldViewNode):
     PATHS = FieldViewNode.PATHS + ("files",)
     MY_DEFAULTS = {"files": "", "gate": "2", "half": "1", "nu": "0.5", "step": "1",
                    "filter": "none", "filter_half": "1", "filter_strength": "1", "filter_outlier": "3",
-                   "filter_on": FILTER_ON[0], "filter_quiet": "0", "time_filter": "none", "time_half": "2"}
+                   "filter_on": FILTER_ON[0], "filter_quiet": "0", "time_filter": "none", "time_half": "2",
+                   "hold_min": "8", "hold_tol": "0.4", "hold_gap": "6"}
     MY_TIPS = {
         "files": "Result files (.npz), one per line and mesh, all with the same times. Written by 'Compute fields', "
                  "or existing results. Empty = <project>__<node>__fields_1.npz ... next to the project.",
@@ -189,6 +204,16 @@ class SurfaceFieldsNode(FieldViewNode):
         "time_half": "Times before and after used by the time filter: 2 = 5 times. Fewer at the ends and next to a "
                      "pause.\nRecommended: 2, much shorter than a load cycle.\nToo small: flicker remains.\n"
                      "Too large: load peaks become lower.",
+        "hold_min": "Fewest times (photos of the reference camera) that count as a hold.\nRecommended: 8 or more; "
+                    "20 to 40 photos make the noise several times smaller.\nToo small: slow loading is taken for a "
+                    "hold and the median is hardly better than one photo.\nToo large: short holds are missed.",
+        "hold_tol": "Largest motion (mm) during a hold, of the tenth of the nodes that move most, from the median of "
+                    "the hold so far.\nRecommended: 0.4; about 3 times the noise plus the creep during a hold.\n"
+                    "Too small: a hold is cut into pieces or missed.\nToo large: times while the load still changes "
+                    "are mixed in (see the drift in the message).",
+        "hold_gap": "Longest pause (s) between two times of the same hold.\nRecommended: 3 times the photo interval, "
+                    "6 s for 2 s photos.\nToo small: one lost photo cuts a hold in two.\nToo large: states before and "
+                    "after a pause are mixed when they look alike.",
     }
     PINS = [("in", "cam_params", "Calibration (C, 17 + n) with poses. Needed to compute and to draw on photos."),
             ("in", "img_pts_1..3", "(S, C, N, 2) image points of each mesh at common times: Time Resample "
@@ -414,6 +439,13 @@ class SurfaceFieldsNode(FieldViewNode):
                    ("Save filtered ...", lambda: self._safe(self._ask_filtered),
                     "Write filtered copies of the result files into a folder, all times, in the background. The "
                     "originals stay as they are.")])
+        f.section("Held load", "One result per load hold: the median of all its photos.")
+        for key, label in (("hold_min", "photos per hold"), ("hold_tol", "hold tolerance mm"),
+                           ("hold_gap", "hold gap s")):
+            f.entry(label, V[key], T[key])
+        f.buttons([("Save hold medians ...", lambda: self._safe(self._ask_holds),
+                    "Find the holds, take the median displacement of each and compute its strain; writes one file per "
+                    "mesh with one time per hold into a folder, in the background. The originals stay as they are.")])
 
     # ── data ──────────────────────────────────────────────────────────────
     def n_cams(self) -> int:
@@ -624,6 +656,67 @@ class SurfaceFieldsNode(FieldViewNode):
             return work(None)
         run_job(self, f"{self.DISPLAY_NAME}: filter", work, lambda p: self._info_var.set("saved\n" + "\n".join(p)))
         return None
+
+    def save_holds(self, folder: str, headless: bool = False):
+        """Median of every hold (unfiltered) and its strain, one file per mesh."""
+        if not self._f:
+            raise ValueError("compute or load the fields first")
+        n_min, tol = self._num("hold_min", 2, integer=True), self._num("hold_tol", 1e-6)
+        gap, half, nu = self._num("hold_gap", 1e-6), self._num("half", 1, 20, integer=True), self._num("nu", 0, 0.5)
+        files = list(self._f)
+        paths = [os.path.join(folder, os.path.splitext(os.path.basename(f.path))[0] + "__holds.npz") for f in files]
+        if len(set(paths)) < len(paths):
+            raise ValueError("two result files have the same name")
+        if any(os.path.exists(a) and any(os.path.samefile(a, f.path) for f in files) for a in paths):
+            raise ValueError("choose another folder: a loaded file would be replaced")
+        if not headless and any(os.path.isfile(p) for p in paths):
+            from tkinter import messagebox
+            if not messagebox.askyesno(self.DISPLAY_NAME, "Replace the existing files?\n" + "\n".join(paths),
+                                       parent=self._dlg_parent()):
+                return None
+        t = files[0].t
+        min_pts = max(6, int(np.ceil(0.6 * (2 * half + 1) ** 2)))
+
+        def work(job):
+            if job is not None:
+                job.step(0, len(files) + 1, "finding the holds")
+            sig = sf.motion_signal(np.concatenate([f["disp"].reshape(len(f["disp"]), -1, 3) for f in files], 1))
+            holds = sf.find_holds(t, sig, n_min, tol, gap)
+            if not holds:
+                raise ValueError(f"no hold with {n_min} or more photos found: were the photos of the holds tracked? "
+                                 "Otherwise a larger 'hold tolerance' or 'hold gap' may help")
+            count = np.array([len(h) for h in holds])
+            note = [f"{len(holds)} holds, {int(np.median(count))} photos each (median)"]
+            for i, (f, path) in enumerate(zip(files, paths)):
+                if job is not None:
+                    job.step(i + 1, len(files) + 1, f"mesh {i + 1} of {len(files)}")
+                D, axes = f["disp"], sf.surface_axes(f.X0)
+                M = sf.hold_median(D, holds)
+                odd, even = (sf.strain(f.X0, sf.hold_median(D, [h[q::2] for h in holds]), half, min_pts, nu, axes)["guv"]
+                             for q in (0, 1))
+                a, b = (sf.hold_median(D, [h[s] for h, s in zip(holds, part)]) for part in (
+                    [np.s_[:len(h) // 2] for h in holds], [np.s_[len(h) // 2:] for h in holds]))
+                noise = sf.split_half_noise(odd, even)
+                size = np.linalg.norm(b - a, axis=-1)
+                drift = float(np.nanmedian(size)) if np.isfinite(size).any() else np.nan
+                out = {"X0": f.X0, "disp": M, "drift": b - a, "n_photos": count, "gauge_nodes": np.array(2 * half),
+                       "noise_guv": np.array(noise), **sf.strain(f.X0, M, half, min_pts, nu, axes)}
+                times = t if t is not None else np.arange(len(D), dtype=float)
+                sf.save_fields(path, [np.median(times[h]) for h in holds], out)
+                note.append(f"mesh {i + 1}: noise of guv {100 * noise:.3g} %, drift in a hold {drift:.3g} mm")
+            return "\n".join(note + ["saved"] + paths)
+        if headless:
+            self._info_var.set(work(None))
+            return paths
+        run_job(self, f"{self.DISPLAY_NAME}: hold medians", work, self._info_var.set)
+        return None
+
+    def _ask_holds(self) -> None:
+        from tkinter import filedialog
+        p = filedialog.askdirectory(parent=self._dlg_parent(), title="Folder for the hold medians",
+                                    initialdir=os.path.dirname(self._f[0].path) if self._f else None)
+        if p:
+            self.save_holds(p)
 
     def _ask_filtered(self) -> None:
         from tkinter import filedialog

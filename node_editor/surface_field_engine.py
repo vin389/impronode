@@ -46,6 +46,11 @@ STRAIN (strain)
         eeq = von Mises equivalent strain, with the strain through the
         thickness = -nu / (1 - nu) (euu + evv); nu = 0.5 (incompressible
         plastic flow) by default.
+
+HELD LOAD (find_holds, hold_median)
+    While the load is held many photos show the same state. The median over
+    them takes out most of the random error; errors that all photos share
+    (calibration, flattened buckles) stay.
 """
 
 from __future__ import annotations
@@ -385,6 +390,71 @@ def derived_strains(euu, evv, guv, nu: float = 0.5) -> dict:
     eeq = np.sqrt(2 / 3 * ((euu - tr) ** 2 + (evv - tr) ** 2 + (enn - tr) ** 2 + 2 * euv ** 2))
     vals = (euu, evv, 2 * euv, m + r, m - r, 2 * r, eeq, np.degrees(0.5 * np.arctan2(2 * euv, euu - evv)))
     return dict(zip(STRAINS, vals))
+
+
+# ══ held load ════════════════════════════════════════════════════════════════
+def motion_signal(disp) -> np.ndarray:
+    """disp (S, N, 3) -> (S, 3): median displacement of the tenth of the nodes
+    that move most (e.g. the loaded end); NaN where fewer than half of them
+    have a value."""
+    disp = np.asarray(disp)
+    S, N = disp.shape[:2]
+    d = np.asarray(disp[np.unique(np.linspace(0, S - 1, min(S, 400)).astype(int))], float)
+    seen = np.isfinite(d[..., 0]).mean(0)
+    cand = np.where(seen >= max(0.5 * seen.max(), 1e-9))[0]
+    if not len(cand):
+        raise ValueError("no displacements to find the holds from")
+    lo, hi = np.nanpercentile(d[:, cand], [5, 95], axis=0)
+    size = np.linalg.norm(hi - lo, axis=1)
+    top = cand[np.argsort(-size)[:max(1, int(np.ceil(0.1 * len(cand))))]]
+    d = np.asarray(disp[:, top], float)
+    out = np.full((S, 3), np.nan)
+    ok = np.isfinite(d[..., 0]).mean(1) >= 0.5
+    if ok.any():
+        out[ok] = np.nanmedian(d[ok], 1)
+    return out
+
+
+def find_holds(t, signal, min_photos: int = 8, tol: float = 0.4, max_gap: float = 6.0) -> list:
+    """Runs of times during which the specimen stands still: signal (S, 3) stays
+    within tol (all three directions together) of the median of the run so far,
+    no pause longer than max_gap (t (S,), or None = not checked). A time without
+    signal is left out and does not end the run. -> list of index arrays."""
+    signal = np.asarray(signal, float)
+    ok = np.all(np.isfinite(signal), 1)
+    runs, cur = [], []
+    for i in range(len(signal)):
+        if not ok[i]:
+            continue
+        if cur and (t is None or t[i] - t[cur[-1]] <= max_gap) and \
+                np.linalg.norm(signal[i] - np.median(signal[cur], 0)) < tol:
+            cur.append(i)
+            continue
+        runs.append(cur)
+        cur = [i]
+    runs.append(cur)
+    return [np.array(r) for r in runs if len(r) >= max(1, min_photos)]
+
+
+def hold_median(disp, holds, min_share: float = 0.5) -> np.ndarray:
+    """disp (S, ..., 3) -> (H, ..., 3) float32: median over the times of each
+    hold; NaN where fewer than min_share of them have a value."""
+    out = np.full((len(holds),) + disp.shape[1:], np.nan, np.float32)
+    for k, h in enumerate(holds):
+        d = np.asarray(disp[h], float)
+        ok = np.isfinite(d[..., 0]).mean(0) >= min_share
+        if ok.any():
+            out[k][ok] = np.nanmedian(d[:, ok], 0)
+    return out
+
+
+def split_half_noise(a, b) -> float:
+    """Standard deviation of a result over all photos, from the same result out
+    of the odd (a) and the even (b) photos alone: their difference has twice
+    that of the whole (independent errors, halves of equal size)."""
+    d = np.abs(np.asarray(a, float) - np.asarray(b, float))
+    d = d[np.isfinite(d)]
+    return 1.4826 * float(np.median(d)) / 2 if d.size else float("nan")
 
 
 # ══ result files (one .npz per surface) ══════════════════════════════════════

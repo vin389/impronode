@@ -154,3 +154,30 @@ def test_photo_view_maps_pixels(tmp_path):
         v, M = fr.photo_view(f, (600, 100, 1200, 500), w)
         y, x = np.nonzero(v[..., 0] > 127)
         assert np.allclose([x.mean(), y.mean()], fr.apply(M, [900, 200]), atol=0.6)
+
+
+def test_holds_and_their_median():
+    rng = np.random.default_rng(3)
+    # load up, hold, load on, hold with a pause in it, unload
+    lev = np.r_[np.arange(0, 5, 1.0), np.full(20, 5.0), np.arange(6, 10, 1.0), np.full(24, 10.0), np.arange(9, 0, -1.0)]
+    t = np.arange(len(lev)) * 2.0
+    t[41:] += 60                                                           # 12 times before the pause, 12 after
+    share = np.linspace(0, 1, 60)                                          # fixed at one end, loaded at the other
+    clean = np.zeros((len(lev), 60, 3))
+    clean[..., 0] = lev[:, None] * share
+    d = clean + rng.normal(0, .05, clean.shape)
+    d[:, 7] = np.nan
+    d[12, 57:] = np.nan                                                    # some of the moving nodes lost once
+    h = sf.find_holds(t, sf.motion_signal(d), 8, .4, 6)
+    assert [(a[0], a[-1]) for a in h] == [(5, 24), (29, 40), (41, 52)]
+    assert [len(a) for a in sf.find_holds(None, sf.motion_signal(d), 8, .4)] == [20, 24]
+    assert sf.find_holds(t, sf.motion_signal(d), 30, .4, 6) == []
+    lost = d.copy()
+    lost[33] = np.nan                                                      # one photo not usable: the hold goes on
+    assert [len(a) for a in sf.find_holds(t, sf.motion_signal(lost), 8, .4, 6)] == [20, 11, 12]
+    m = sf.hold_median(d, h)
+    assert m.shape == (3, 60, 3) and np.isnan(m[:, 7]).all()
+    e = np.delete(m - clean[[10, 35, 45]], 7, 1)
+    assert np.std(e) < .05 / 2.2
+    a, b = (sf.hold_median(d, [q[k::2] for q in h]) for k in (0, 1))
+    assert sf.split_half_noise(a, b) == pytest.approx(np.std(e), rel=.3)

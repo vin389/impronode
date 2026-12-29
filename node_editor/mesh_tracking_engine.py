@@ -36,6 +36,10 @@ TRACKING (track_camera)
     neighbor_tol px is searched again around the neighbours' prediction;
     if it still disagrees it is set to NaN for that photo.
     status: 0 failed, 1 ok, 2 ok after the neighbour retry.
+    Matching 'affine' / 'quadratic' (default 'template'): every accepted
+    match is then refined with a subset that follows rotation and strain, or
+    also bending (subset_matching_engine); where the refinement fails or
+    stays below min_cc, the template match is kept.
 
 CAMERA MOTION (fit_motion, correct_tracks)
     In undistorted normalised coordinates n, per photo k:
@@ -76,6 +80,7 @@ if str(_REPO_ROOT) not in sys.path:
 from calcTemplateMatchPyr_codex import calcTemplateMatchPyr       # noqa: E402
 
 MODELS = ("none", "dR", "dR+s")
+MATCHING = ("template", "affine", "quadratic")
 
 
 # ══ photos ═══════════════════════════════════════════════════════════════════
@@ -166,6 +171,7 @@ class TrackSettings:
     fine: int = 4               # px, residual search on the finer pyramid levels
     key_cc: float = 0.0         # 0 = fixed reference; e.g. 0.75 = new template below this
     neighbor_tol: float = 3.0   # px, 0 = no neighbour check
+    matching: str = "template"  # MATCHING: template only, or refined by a deforming subset
 
 
 def mesh_neighbors(set_sizes, grid_shapes) -> list[np.ndarray]:
@@ -205,6 +211,11 @@ def track_camera(files: list[str], frames: list[int], p0: np.ndarray, ref_file: 
     p0 = np.asarray(p0, float).reshape(-1, 2)
     N, S = len(p0), len(frames)
     valid = np.all(np.isfinite(p0), 1)
+    if s.matching not in MATCHING:
+        raise ValueError(f"unknown matching '{s.matching}'")
+    sm = None
+    if s.matching != "template":
+        from node_editor import subset_matching_engine as sm       # needs numba
     ref = read(ref_file)
     if ref is None:
         raise ValueError(f"cannot read the reference photo {ref_file}")
@@ -223,6 +234,7 @@ def track_camera(files: list[str], frames: list[int], p0: np.ndarray, ref_file: 
     key_of = np.full(N, -1)
     key_pos = np.where(valid[:, None], p0, 0.0).copy()
     key_imgs = {-1: ref}
+    key_prep = {}                                                   # the same photos, for the refinement
     done = k0
     for k in range(k0, S):
         if cancel is not None and cancel.is_set():
@@ -270,6 +282,15 @@ def track_camera(files: list[str], frames: list[int], p0: np.ndarray, ref_file: 
                     st[idx] = np.where(good, 2, 0)
                     prev[idx[~good]] = pred[sel][~good]            # search there next time
         ok = np.isfinite(p_k[:, 0])
+        if sm is not None and ok.any():
+            im = sm.prepare(img)
+            for kf in np.unique(key_of[ok]):
+                idx = np.where(ok & (key_of == kf))[0]
+                if kf not in key_prep:
+                    key_prep[kf] = sm.prepare(key_imgs[kf])
+                q, cq = sm.refine(key_prep[kf], im, key_pos[idx], p_k[idx], s.template, s.matching)
+                good = np.isfinite(q[:, 0]) & (cq >= s.min_cc)
+                p_k[idx[good]], c_k[idx[good]] = q[good], cq[good]
         pts[k], cc[k], status[k] = p_k, c_k, st
         prev[ok] = p_k[ok]
         if s.key_cc > 0:
@@ -282,6 +303,7 @@ def track_camera(files: list[str], frames: list[int], p0: np.ndarray, ref_file: 
             for kk in list(key_imgs):
                 if kk not in used:
                     del key_imgs[kk]
+                    key_prep.pop(kk, None)
         done = k + 1
         if progress is not None:
             progress(done, S)

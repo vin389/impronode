@@ -184,3 +184,30 @@ def test_filters_in_surface_fields(root, data, tmp_path):
     assert np.allclose(m.values(m.cfg(), 2)[0], v, atol=1e-5, equal_nan=True)
     with pytest.raises(ValueError, match="choose a filter"):
         m.save_filtered(str(tmp_path / "out"), headless=True)
+
+
+def test_hold_medians_in_surface_fields(root, tmp_path):
+    cam, X = cameras(), mesh()
+    cams, rng = sf.cams_of(cam), np.random.default_rng(1)
+    lev = np.r_[0, 0, 3, np.full(12, 6.0), 9, np.full(12, 12.0)]
+    pts = np.stack([sf.project_all(cams, X + [v, 0, 0]) for v in lev]) + rng.normal(0, .1, (len(lev), 4, len(X), 2))
+    inp = dict(cam_params=cam, img_pts_1=pts, grid_shape_1=np.array(SHAPE), t=np.arange(len(lev)) * 2.0,
+               img_pts_0_1=sf.project_all(cams, X))
+    n = make(SurfaceFieldsNode, root, inp, files=str(tmp_path / "f.npz"), view="flat", quantity="gmax")
+    n.run_fields(headless=True)
+    before = (tmp_path / "f.npz").read_bytes()
+    p = n.save_holds(str(tmp_path / "out"), headless=True)
+    assert "2 holds, 12 photos each" in n._info_var.get()
+    m = make(SurfaceFieldsNode, root, {}, files=p[0], view="flat", quantity="gmax")
+    assert m.n_rows(0) == 2 and m._f[0]["n_photos"].tolist() == [12, 12]
+    assert np.nanmedian(m._f[0]["disp"][..., 0], (1, 2)) == pytest.approx([6, 12], abs=.05)
+    assert np.nanmedian(m.values(m.cfg(), 0)[0]) < .5 * np.nanmedian(n.values(n.cfg(), 8)[0])      # true strain 0
+    assert (tmp_path / "f.npz").read_bytes() == before
+    for name in ("g.npz", "g__holds.npz"):                                 # the second would be replaced by the first's
+        (tmp_path / name).write_bytes(before)
+    two = make(SurfaceFieldsNode, root, {}, files=f"{tmp_path / 'g.npz'}\n{tmp_path / 'g__holds.npz'}")
+    with pytest.raises(ValueError, match="another folder"):
+        two.save_holds(str(tmp_path), headless=True)
+    n = make(SurfaceFieldsNode, root, inp, files=str(tmp_path / "f.npz"), hold_min="20")
+    with pytest.raises(ValueError, match="no hold"):
+        n.save_holds(str(tmp_path / "out"), headless=True)

@@ -8,6 +8,7 @@ node_editor/mesh_tracking_engine.py.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import threading
 import tkinter as tk
@@ -64,6 +65,13 @@ METHOD
   Neighbour check: a point whose displacement disagrees with its 8 mesh
   neighbours by more than 'neighbour tol' px is searched again around the
   neighbours' prediction; still wrong = NaN for that photo.
+  Matching: 'template' uses the template match as it is: the template only
+  moves, it does not rotate or deform. 'affine' and 'quadratic' then refine
+  every match with a subset that follows the surface: affine = rotation and
+  strain; quadratic = bending too, for buckled plates, where the other two
+  flatten the top of the buckle. Quadratic is noisier on flat areas. Where
+  the refinement fails the template match is kept. Both need the Python
+  package numba and take longer.
   Cameras run in parallel threads.
 
 RUN / RESULT
@@ -81,7 +89,8 @@ PREVIEW
 DEFAULTS = {
     "folders": "", "pattern": "*.jpg;*.jpeg", "frames": "all", "ref_photo": "1",
     "template": "41", "search": "14", "first_search": "96", "levels": "2", "first_levels": "4",
-    "min_cc": "0.6", "fine": "4", "key_cc": "0", "neighbor_tol": "3", "threads": "auto", "result_file": "",
+    "min_cc": "0.6", "fine": "4", "key_cc": "0", "neighbor_tol": "3",
+    "matching": "template", "threads": "auto", "result_file": "",
 }
 
 TIPS = {
@@ -121,6 +130,14 @@ TIPS = {
                     "differs from the median of its 8 neighbours by more is searched again around the "
                     "neighbours' prediction. 2-5 px. Smaller catches more wrong matches but may reject real "
                     "local deformation (cracks).",
+    "matching": "How the final position of a point is found.\n"
+                "template: the template only moves (fast).\n"
+                "affine: then refined, the subset also rotates and stretches with the surface.\n"
+                "quadratic: the subset also bends.\n"
+                "Recommended: template for a first run; affine when the specimen rotates or strains; quadratic with "
+                "template 41 px for buckled plates. Affine and quadratic need numba and take longer.\n"
+                "Risk: template and affine underestimate the top of a buckle, more with a larger template; quadratic "
+                "is noisier where the surface stays flat.",
     "threads": "Cameras tracked at the same time: 'auto' = one thread per camera (up to the CPU count), or a "
                "number. Use 1 if the computer becomes unresponsive.",
     "result_file": "File the result is saved to (.npz) and loaded from when the project opens. Empty = "
@@ -301,13 +318,18 @@ class SurfaceMeshTrackerNode(BaseNode):
                                  first_search=int(g["first_search"]), levels=int(g["levels"]),
                                  first_levels=int(g["first_levels"]), min_cc=float(g["min_cc"]),
                                  fine=int(g["fine"]), key_cc=float(g["key_cc"]),
-                                 neighbor_tol=float(g["neighbor_tol"]))
+                                 neighbor_tol=float(g["neighbor_tol"]), matching=g["matching"])
         except ValueError as e:
             raise ValueError(f"a tracking setting is not a number: {e}")
         if s.template < 7 or s.template % 2 == 0:
             raise ValueError("template: an odd number >= 7")
         if s.search < 1 or s.first_search < 1 or s.levels < 1 or s.first_levels < 1:
             raise ValueError("search ranges and levels must be >= 1")
+        if s.matching not in mt.MATCHING:
+            raise ValueError(f"matching: one of {', '.join(mt.MATCHING)}")
+        if s.matching != "template" and importlib.util.find_spec("numba") is None:
+            raise ValueError(f"matching '{s.matching}' needs the Python package numba (pip install numba); "
+                             "'template' works without it")
         return s
 
     def run(self, resume: bool = False, headless: bool = False, log=None):
@@ -323,6 +345,9 @@ class SurfaceMeshTrackerNode(BaseNode):
         names = self._names(p0.shape[0])
         starts = None
         if resume and self._result is not None:
+            was = str((self._result.get("extra") or {}).get("matching", "template"))
+            if was != s.matching:
+                raise ValueError(f"the partial result was tracked with matching '{was}': choose it again, or Run")
             starts = []
             for j, cam in zip(jobs, self._result["cams"]):
                 ok = cam is not None and j is not None and len(cam["frames"]) == len(j["frames"])
@@ -336,6 +361,7 @@ class SurfaceMeshTrackerNode(BaseNode):
 
         def save(results):
             ts = mt.assemble_trackset(names, sizes, shapes, p0, jobs, results)
+            ts["extra"] = {"matching": s.matching}
             mt.save_trackset(path, ts)
             return ts
 
@@ -425,6 +451,7 @@ class SurfaceMeshTrackerNode(BaseNode):
                            ("key_cc", "key-frame ZNCC"), ("neighbor_tol", "neighbour tol px"),
                            ("threads", "threads")):
             f.entry(label, self._vars[key], TIPS[key])
+        f.combo("matching", self._vars["matching"], mt.MATCHING, TIPS["matching"])
         f.section("Result")
         f.entry("result file", self._vars["result_file"], TIPS["result_file"], width=30)
         f.buttons([("Run", lambda: self._safe(self.run), "Track the selected photos of every camera in the "

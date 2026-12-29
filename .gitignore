@@ -8,3 +8,6 @@ __pycache__/
 # Temporary files written during saves (renamed to the real name when complete)
 *.tmp
 *.part
+
+# Experiment projects with embedded data (GitHub refuses files over 100 MB)
+/test_samples_from_mine/*.xlsx
