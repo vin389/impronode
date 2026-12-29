@@ -2,12 +2,17 @@
 
 import time
 import tkinter as tk
+
+import numpy as np
 from abc import ABC, abstractmethod
 from typing import Optional, Callable, Any
 
 from node_editor.pin_types import PinSchema, PinType
 from node_editor.execution import ExecutionMode
 from node_editor import recent_dirs
+
+
+_NOT_SEEN = object()
 
 
 class BaseNode(ABC):
@@ -29,6 +34,9 @@ class BaseNode(ABC):
     EXECUTION_MODE: ExecutionMode = ExecutionMode.SYNC
     NODE_TYPE:      str           = "base"    # Unique identifier used for serialization
     NODE_TYPE_ALIASES: tuple      = ()        # former NODE_TYPEs (renamed nodes still load old projects)
+    INPUT_PIN_ALIASES: dict       = {}        # former input pin name -> current (None = pin removed)
+    HIDDEN_IN_TOOLBOX: bool       = False     # still loads old projects, but is not offered for new graphs
+    OUTPUT_PIN_ALIASES: dict      = {}        # former output pin name -> current (None = pin removed)
     DISPLAY_NAME:   str           = "Base"    # Displayed in the Toolbox and node title
     CATEGORY:       str           = "misc"    # "source" / "process" / "visualize"
     SEARCH_KEYWORDS: tuple[str, ...] = ()      # Optional toolbox-search aliases
@@ -363,6 +371,63 @@ class BaseNode(ABC):
                 self.canvas.itemconfig(self._title_item, fill=self.TITLE_COLOR)
             except Exception:
                 pass
+
+    # ── Trigger pins (node_editor/CONVENTIONS.md, "Triggers") ──────
+    # A TRIGGER value is an EVENT NUMBER: a source counts its events 1, 2, 3 ...
+    # (next_trigger) and never goes back to 0; a consumer reacts once per NEW
+    # value (triggered). Old 1 -> 0 pulse sources still work: 0 is "no event".
+
+    @staticmethod
+    def trigger_is_on(value) -> bool:
+        """A trigger value that can be an event: not None / 0 / False / '' / 'off'."""
+        if value is None:
+            return False
+        if isinstance(value, str):
+            return value.strip().lower() not in ("", "0", "false", "no", "off", "none")
+        try:
+            return bool(float(value))
+        except (TypeError, ValueError):
+            try:
+                return bool(value)
+            except ValueError:                   # an array: any element set
+                return bool(np.any(value))
+
+    @classmethod
+    def convert_legacy(cls, old_type: str, params: dict):
+        """Settings saved by a RETIRED node type that now loads as this class
+        (NODE_TYPE_ALIASES) -> (params for set_params, notes for the load
+        report), or None when nothing has to be converted (a plain rename)."""
+        return None
+
+    def triggered(self, inputs: dict, pin: str) -> bool:
+        """True once per trigger EVENT on input `pin`: its value is on
+        (trigger_is_on) and differs from the value seen last time (any
+        change, up or down -- event numbers only grow, a 1 / 0 pulse counts
+        when it goes to 1). An unlinked pin (None) never fires."""
+        value = inputs.get(pin)
+        seen = self.__dict__.setdefault("_trigger_seen", {})
+        last = seen.get(pin, _NOT_SEEN)
+        seen[pin] = value
+        if not self.trigger_is_on(value):
+            return False
+        if last is _NOT_SEEN:
+            return True
+        try:
+            return bool(np.any(np.asarray(value) != np.asarray(last)))
+        except (TypeError, ValueError):
+            return value is not last
+
+    def next_trigger(self, pin: str = "trigger") -> float:
+        """The next event number of output `pin` (1, 2, 3 ...): put it in the
+        output dict to fire the trigger once."""
+        counts = self.__dict__.setdefault("_trigger_count", {})
+        counts[pin] = counts.get(pin, 0) + 1
+        return float(counts[pin])
+
+    def last_trigger(self, pin: str = "trigger") -> float:
+        """The event number last sent on output `pin` (0 = none yet) -- the
+        value to output again when nothing new happened."""
+        return float(self.__dict__.get("_trigger_count", {}).get(pin, 0))
 
     def record_compute_time(self) -> None:
         self._last_compute_time = time.time()

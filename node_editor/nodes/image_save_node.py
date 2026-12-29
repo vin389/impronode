@@ -469,14 +469,9 @@ class ImageSaveNode(BaseNode):
         self._init_state()
 
         # ── reset pin (edge-detected, same logic as trig) ──────────────
-        raw_reset = inputs.get("reset")
-        reset_truthy_now = raw_reset is not None and self._coerce_bool_like(raw_reset)
-        reset_value_changed = raw_reset is not None and raw_reset != self._last_reset_value
-        if reset_truthy_now and (not self._reset_was_truthy or reset_value_changed):
+        if self.triggered(inputs, "reset"):                 # BaseNode.triggered: one reset per event
             self._next_index_var.set(self._start_var.get())
             self._status_var.set("counter reset (via pin)")
-        self._reset_was_truthy = reset_truthy_now
-        self._last_reset_value = raw_reset
 
         image = inputs.get("image")
         if image is None or not isinstance(image, np.ndarray):
@@ -491,11 +486,7 @@ class ImageSaveNode(BaseNode):
         # ── save-mode gating ────────────────────────────────────────
         if self._save_mode_var.get() == "triggered":
             raw_trig = inputs.get("trig")
-            truthy_now = raw_trig is not None and self._coerce_bool_like(raw_trig)
-            value_changed = raw_trig is not None and raw_trig != self._last_trig_value
-            new_pulse = truthy_now and (not self._trig_was_truthy or value_changed)
-            self._trig_was_truthy = truthy_now
-            self._last_trig_value = raw_trig
+            new_pulse = self.triggered(inputs, "trig")         # one save per trigger event
 
             if not new_pulse:
                 if raw_trig is None:

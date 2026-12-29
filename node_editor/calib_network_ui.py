@@ -388,6 +388,7 @@ class NetworkMixin:
         self._net_store()
         cfg = self._net_cfg
         cams, free_names = [], []
+        dropped = {}                                # camera -> distortion names not kept
         for k in range(len(self._cams)):
             with self._as_camera(k):
                 size = self._image_size()
@@ -407,6 +408,10 @@ class NetworkMixin:
                     base_D = np.asarray(self._res["D"], float) if self._res is not None else np.zeros(0)
                     K, D = ce.merge_initial(base_K, base_D, self._user_initial(), prob)
                     nd = ce.DIST_MODELS[prob.dist_model]
+                    # non-zero distortion (current result or typed) beyond this model is not kept: say so
+                    user = self._user_initial()
+                    dropped[k] = [n for j, n in enumerate(ce.DIST_NAMES[nd:], start=nd)
+                                  if (j < len(base_D) and base_D[j] != 0) or (user.get(n) or 0.0) != 0.0]
                     free = tuple(n for n in ce.INTR_NAMES + ce.DIST_NAMES[:nd] if n not in prob.fixed)
                     fix_aspect = prob.fix_aspect
                 obs = {}
@@ -417,6 +422,7 @@ class NetworkMixin:
                 cams.append(ne.NetCamera(self._cams[k]["name"], tuple(size), K, np.asarray(D, float).ravel(),
                                          free=free, fix_aspect=fix_aspect, obs=obs))
                 free_names.append(list(free))
+        self._net_dropped = dropped
         ids, known = {}, {}
         for r in self.rows:
             if not is_shared_row(r):
@@ -576,6 +582,10 @@ class NetworkMixin:
             if len(s):
                 lines.append(f"points: {len(res.points)} solved; position std median {np.median(s):.4g}, "
                              f"largest {s.max():.4g} (length units)")
+        for k, names_k in sorted((getattr(self, "_net_dropped", None) or {}).items()):
+            if names_k and k < len(self._cams):
+                lines.append(f"NOTE {self._cams[k]['name']}: {', '.join(names_k)} not zero before, but its model does "
+                             f"not use them -- not in this result (choose a longer distortion model to keep them).")
         lines.append(res.report)
         return "\n".join(lines)
 

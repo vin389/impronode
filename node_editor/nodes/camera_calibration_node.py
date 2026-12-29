@@ -36,6 +36,8 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from node_editor import calib_engine as ce
+from node_editor import cam_params as cp
+from node_editor import legacy_calib
 from node_editor import chessboard_search as cbs
 from node_editor import project_data
 from node_editor.calib_engine import merge_initial, run_plan
@@ -56,6 +58,7 @@ TABLE_HEADER = ("name", "X", "Y", "Z", "u", "v", "line", "weight", "use")
 # Columns a pasted range fills, left to right (the table's column order).
 PASTE_COLS = ("use", "name", "X", "Y", "Z", "u", "v", "line", "weight")
 _IMAGE_TYPES = "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp"
+SB_WIDTHS = "1000 1600 2000 2500 3000"     # default detect widths of the SB chessboard detector
 ERROR_GAINS = ("1", "2", "5", "10", "20", "50", "100", "200")
 DEFAULT_FIXED = {"k3"} | set(ce.DIST_NAMES[5:])
 POSE_PARAMS = ("rvec x", "rvec y", "rvec z", "tvec x", "tvec y", "tvec z")
@@ -229,6 +232,23 @@ SEARCH SETTINGS (Chessboard tab, 'Search settings...')
   setting, the gain. 'Settings' list: every setting alone, best first;
   'Copy to the Detect fields' if you prefer one fixed pattern.
   'Use these corners' replaces the board list (then ranked as usual).
+  SB detector (on by default, also in Detect when the exact pattern is
+  not found): cv2.findChessboardCornersSB (Duda & Frese 2018, localized
+  Radon transform; robust to blur and strong perspective) with
+  CALIB_CB_LARGER finds the largest part of the board it can, once per
+  'SB widths' value; the parts are merged on the lattice as above. It can
+  add a false line of corners along a straight edge next to the board (a
+  frame), so every corner is refined with its own cornerSubPix window
+  (0.25 x its local square size; 0.10 on the edge of the lattice, where the
+  outer squares are often thin strips) and must pass a SADDLE TEST: along
+  the local lattice directions, the four quadrants around it (mean grey
+  level at offsets 0.06 / 0.10 / 0.14 of a square) must alternate dark /
+  bright -- contrast between the diagonals >= 20 grey levels and >= 2 x
+  the difference within a diagonal. A corner that fails is refined again
+  with a medium, then a small window, else dropped; edge rows / columns that mostly fail
+  are removed. (On 43 GoPro photos of a 9 x 14 board with thin edge strips:
+  the exact pattern was found in none, the SB detector found the board in
+  all 43, 41 complete.)
 
 COMBINING POINTS AND CHESSBOARD (Solve tab, 'Use')
   points only        the single-image calibration above
@@ -290,8 +310,8 @@ RIGHT-SIDE VIEWS
 INPUT PINS
   image                 the image (RGB / grey)
   files                chessboard image files (list of paths)
-  object_points (N, 3)  NaN = unknown coordinate  } 'From input pins'
-  image_points (N, 2)                             } fills the table
+  obj_pts (N, 3)        NaN = unknown coordinate  } 'From input pins'
+  img_pts (N, 2)                                  } fills the table
   cmat_in, dvec_in      a camera matrix / distortion, e.g. from the
                         chessboard node: 'Input cmat/dvec -> initial'.
   'Follow input pins' reloads the table from the pins and solves
@@ -1443,8 +1463,15 @@ class CameraCalibrationNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE = "camera_calibration"
-    # Projects saved when this node was 'Camera Calibration (Unified)' still load.
-    NODE_TYPE_ALIASES = ("camera_calibration_unified",)
+    # Projects saved when this node was 'Camera Calibration (Unified)' still
+    # load, and so do those with the retired 'camera_calib' and
+    # 'chessboard_calibration' nodes: their settings are converted
+    # (legacy_calib.convert) and their pins renamed (None = the pin is gone).
+    NODE_TYPE_ALIASES = ("camera_calibration_unified", "camera_calib", "chessboard_calibration")
+    # Camera Calibration 2 with one camera does all this node does: offered instead.
+    HIDDEN_IN_TOOLBOX = True
+    INPUT_PIN_ALIASES = {**legacy_calib.INPUT_PIN_MAP, "object_points": "obj_pts", "image_points": "img_pts"}
+    OUTPUT_PIN_ALIASES = dict(legacy_calib.OUTPUT_PIN_MAP)
     DISPLAY_NAME = "Camera Calibration"
     CATEGORY = "process"
     SEARCH_KEYWORDS = ("calibration", "camera", "intrinsics", "distortion", "pose", "solvePnP",
@@ -1492,6 +1519,9 @@ class CameraCalibrationNode(BaseNode):
         self._adj_widgets: list = []
         self._grids: list = []           # Grids tab: [{on, name, xs, ys, zs, frame, color}]
         self._grid_cache: dict = {}
+        self._vis_cache: dict = {}
+        self.legacy_from: str | None = None       # set when the project had a retired node (see set_params)
+        self.legacy_notes: list = []
         self._grids_on_var = tk.BooleanVar(value=True)
         self._grid_width_var = tk.StringVar(value="1")
         self._v3_mode_var = tk.StringVar(value="points image (object frame)")
@@ -1514,7 +1544,8 @@ class CameraCalibrationNode(BaseNode):
                           "max_width": tk.StringVar(value="1200"),
                           "threads": tk.StringVar(value=str(max(2, min(8, (os.cpu_count() or 4))))),
                           "adaptive": tk.BooleanVar(value=True), "normalize": tk.BooleanVar(value=True),
-                          "fast": tk.BooleanVar(value=True), "video_step": tk.StringVar(value="15")}
+                          "fast": tk.BooleanVar(value=True), "video_step": tk.StringVar(value="15"),
+                          "sb": tk.BooleanVar(value=True), "sb_widths": tk.StringVar(value=SB_WIDTHS)}
         self._sel_vars = {"target": tk.StringVar(value="20"), "min_sharp": tk.StringVar(value="0"),
                           "diversity": tk.StringVar(value="0.03")}
         self._use_points_var = tk.BooleanVar(value=True)
@@ -1525,7 +1556,8 @@ class CameraCalibrationNode(BaseNode):
         self._det_vars["video_step"].trace_add("write", lambda *_a: self._update_cb_files_label())
         # 'Search settings...' (brute-force detection search): the ranges to try and the last run.
         self._search_cfg = {"cols": "8 9 10", "rows": "5 6 7", "widths": "800 1200 0",
-                            "adaptive": "both", "normalize": "both", "fast": "on"}
+                            "adaptive": "both", "normalize": "both", "fast": "on",
+                            "sb": "on", "sb_widths": SB_WIDTHS}
         self._search: dict | None = None
         self._search_win = None
         self._force_lsq_var = tk.BooleanVar(value=False)       # Solve tab: 'Always refine with least squares'
@@ -1607,12 +1639,14 @@ class CameraCalibrationNode(BaseNode):
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[PinDef("image", PinType.IMAGE, "image", optional=True),
-                    PinDef("object_points", PinType.ARRAY, "objPts", optional=True),
-                    PinDef("image_points", PinType.ARRAY, "imgPts", optional=True),
+                    PinDef("obj_pts", PinType.ARRAY, "objPts", optional=True),
+                    PinDef("img_pts", PinType.ARRAY, "imgPts", optional=True),
+                    PinDef("cam_params_in", PinType.ARRAY, "camParams in", optional=True),
                     PinDef("cmat_in", PinType.ARRAY, "cmat in", optional=True),
                     PinDef("dvec_in", PinType.ARRAY, "dvec in", optional=True),
                     PinDef("files", PinType.STRING, "files", optional=True)],
-            outputs=[PinDef("cmat", PinType.ARRAY, "cmat"),
+            outputs=[PinDef("cam_params", PinType.ARRAY, "camParams"),
+                     PinDef("cmat", PinType.ARRAY, "cmat"),
                      PinDef("dvec", PinType.ARRAY, "dvec"),
                      PinDef("rvec", PinType.ARRAY, "rvec"),
                      PinDef("tvec", PinType.ARRAY, "tvec"),
@@ -1627,7 +1661,8 @@ class CameraCalibrationNode(BaseNode):
                      PinDef("tvecs", PinType.ARRAY, "tvecs"),
                      PinDef("cb_err", PinType.ARRAY, "cbErr"),
                      PinDef("cb_obj_pts", PinType.ARRAY, "cbObjPts"),
-                     PinDef("cb_img_pts", PinType.ARRAY, "cbImgPts")])
+                     PinDef("cb_img_pts", PinType.ARRAY, "cbImgPts"),
+                     PinDef("vis_image", PinType.IMAGE, "visImg")])
 
     def _world_pose(self):
         """(rvec, tvec, label) of the world-frame view, or None."""
@@ -1659,6 +1694,8 @@ class CameraCalibrationNode(BaseNode):
         if wp is not None:
             out["rvec"] = np.asarray(wp[0], dtype=np.float64).reshape(3, 1)
             out["tvec"] = np.asarray(wp[1], dtype=np.float64).reshape(3, 1)
+        # the whole camera in one vector (CONVENTIONS.md): every distortion coefficient of the result
+        out["cam_params"] = cp.pack(size if size else None, out.get("rvec"), out.get("tvec"), out["cmat"], out["dvec"])
         pi, pt_rows = em["pi"], em["pt_rows"]
         if pi is not None:
             out["obj_pts"] = np.array([self._solved_obj(i) for i in pt_rows], dtype=np.float64).reshape(-1, 3)
@@ -1686,20 +1723,74 @@ class CameraCalibrationNode(BaseNode):
             self._pin_image = None
             self._gray = None
             self._on_image_changed()
-        self._pin_K = inputs.get("cmat_in")
-        self._pin_D = inputs.get("dvec_in")
+        cam = cp.fill_inputs({"cam_params": inputs.get("cam_params_in")})   # cam_params_in -> cmat / dvec
+        self._pin_K = inputs.get("cmat_in") if inputs.get("cmat_in") is not None else cam.get("cmat")
+        self._pin_D = inputs.get("dvec_in") if inputs.get("dvec_in") is not None else cam.get("dvec")
         files = self._coerce_files(inputs.get("files"))
         if files != self._cb_pin_files:
             self._cb_pin_files = files
             self._update_cb_files_label()
-        obj, ipt = inputs.get("object_points"), inputs.get("image_points")
+        obj, ipt = inputs.get("obj_pts"), inputs.get("img_pts")
         changed = not (self._same(obj, self._pin_obj) and self._same(ipt, self._pin_img))
         self._pin_obj = None if obj is None else np.array(obj, dtype=np.float64, copy=True)
         self._pin_img = None if ipt is None else np.array(ipt, dtype=np.float64, copy=True)
         if changed and self._follow_var.get() and self._pin_obj is not None and self._pin_img is not None:
             if self._load_from_pins(quiet=True, push=False):
                 self._solve_sync()
-        return self._outputs()
+        out = self._outputs()
+        vis = self._vis_image() if out else None
+        if vis is not None:
+            out["vis_image"] = vis
+        return out
+
+    def _vis_image(self):
+        """'vis_image' output: the points image with the measured points (+,
+        green), where the result projects them (o, magenta) and the checked
+        'points' grids -- drawn once per result (cached)."""
+        res, ev, em = self._res, self._eval, self._eval_map
+        img = self._current_image()
+        if res is None or img is None or res.get("points_pose") is None:
+            return None
+        key = (id(img), id(res), id(ev), repr([(g["on"], g["xs"], g["ys"], g["zs"], g["frame"], g["color"])
+                                                for g in self._grids]), bool(self._grids_on_var.get()))
+        if self._vis_cache.get("key") == key:
+            return self._vis_cache["img"]
+        a = np.asarray(img)
+        if a.dtype != np.uint8:
+            a = cv2.normalize(a.astype(np.float64), None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+        a = cv2.cvtColor(a, cv2.COLOR_GRAY2RGB) if a.ndim == 2 else np.ascontiguousarray(a[:, :, :3]).copy()
+        h, w = a.shape[:2]
+        t = max(1, int(round(max(w, h) / 1500)))
+
+        def rgb(hex_color):
+            return tuple(int(hex_color[k:k + 2], 16) for k in (1, 3, 5))
+
+        def pt(p):
+            return int(round(p[0] * 16)), int(round(p[1] * 16))     # 4 fractional bits (shift=4)
+        if self._grids_on_var.get():
+            K, D = np.asarray(res["K"], float), np.asarray(res["D"], float)
+            for g in self._grids:
+                if not g["on"] or g["frame"] != "points":
+                    continue
+                try:
+                    lines = self._grid_lines(g, res["points_pose"], K, D, (w, h))
+                except ValueError:
+                    continue
+                for pl in lines:
+                    for run in visible_runs(pl, (w, h)):
+                        cv2.polylines(a, [np.array([pt(p) for p in run], np.int32)], False,
+                                      rgb(GRID_COLORS.get(g["color"], "#00e5ff")), t, cv2.LINE_AA, shift=4)
+        if ev is not None and em is not None and em["pi"] is not None:
+            for k, i in enumerate(em["pt_rows"]):
+                q = np.asarray(ev.projected[em["pi"]][k], float)
+                if np.all(np.isfinite(q)):
+                    cv2.circle(a, pt(q), 5 * t * 16, rgb(PROJ_COLOR), t, cv2.LINE_AA, shift=4)
+        for r in self.rows:
+            if math.isfinite(r["u"]) and math.isfinite(r["v"]):
+                cv2.drawMarker(a, (int(round(r["u"])), int(round(r["v"]))), (0, 230, 0), cv2.MARKER_CROSS,
+                               8 * t, t, cv2.LINE_AA)
+        self._vis_cache = {"key": key, "img": a}
+        return a
 
     @staticmethod
     def _same(a, b) -> bool:
@@ -3252,7 +3343,14 @@ class CameraCalibrationNode(BaseNode):
             raise ValueError("An initial value, weight or the huber threshold is not a number.")
         if prob.huber_px <= 0 or any(w < 0 for w in prob.weights.values()):
             raise ValueError("Weights must be 0 or more and the huber threshold more than 0.")
-        return {"prob": prob, "pts": None if pts is None else True, "pt_rows": pts[1] if pts else [],
+        # Typed non-zero distortion values beyond the model are NOT solved / kept: say so.
+        nd = ce.DIST_MODELS[prob.dist_model]
+        beyond = [n for n in ce.DIST_NAMES[nd:] if (self._user_initial().get(n) or 0.0) != 0.0]
+        notes = ([f"NOTE: the initial values of {', '.join(beyond)} are not zero, but the '{prob.dist_model}' "
+                  f"model does not use them -- they are left out of this result. Choose the '"
+                  f"{next(m for m, k in ce.DIST_MODELS.items() if k > ce.DIST_NAMES.index(beyond[-1]))}' model "
+                  f"to keep them."] if beyond else [])
+        return {"prob": prob, "notes": notes, "pts": None if pts is None else True, "pt_rows": pts[1] if pts else [],
                 "cb_paths": [p for p, _v in cbs], "mode": self._combine_var.get(),
                 "user_init": self._user_initial()}
 
@@ -3419,6 +3517,8 @@ class CameraCalibrationNode(BaseNode):
                   f"{len(lay_free)} camera parameters solved: {', '.join(lay_free) or 'none'}")
         if out["report"]:
             report += "\n" + out["report"].replace("; ", "\n")
+        for note in plan.get("notes", []):
+            report += "\n" + note
         self._res = {"K": np.asarray(out["K"]).tolist(), "D": np.asarray(out["D"]).ravel().tolist(),
                      "points_pose": None if pp is None else [np.ravel(pp[0]).tolist(), np.ravel(pp[1]).tolist()],
                      "cb_poses": {p: [np.ravel(rv).tolist(), np.ravel(tv).tolist()]
@@ -4896,6 +4996,28 @@ class CameraCalibrationNode(BaseNode):
             cbx = tk.Checkbutton(flags, text=label, variable=self._det_vars[key], font=("Arial", 8))
             cbx.pack(side="left")
             add_tooltip(cbx, tip)
+        sb_tip = ("When the board is NOT found with exactly columns x rows (e.g. part of it is outside the image, "
+                  "hidden, or strongly tilted), try OpenCV's findChessboardCornersSB (Duda & Frese 2018), which "
+                  "finds the largest part of the board it can, at each of the 'SB widths'. Their corners are "
+                  "merged on one lattice; every corner is refined with its own window and must pass a saddle "
+                  "test (four quadrants alternating dark / bright), so false corners -- e.g. along a frame next "
+                  "to the board -- are removed. Such an image may have fewer corners than the full board.\n"
+                  "Recommended: on.\nOff: images without the exact pattern are skipped (faster).")
+        cbx = tk.Checkbutton(flags, text="if not found: SB detector (any part of the board)",
+                             variable=self._det_vars["sb"], font=("Arial", 8))
+        cbx.pack(side="left", padx=(10, 0))
+        add_tooltip(cbx, sb_tip)
+        lbl = tk.Label(flags, text="SB widths", font=("Arial", 8))
+        lbl.pack(side="left", padx=(4, 2))
+        e = tk.Entry(flags, textvariable=self._det_vars["sb_widths"], width=22)
+        e.pack(side="left")
+        tip = ("Detect widths for the SB detector (0 = full size); every width is tried and the corners are "
+               "merged. Each width finds a different part in difficult images.\n"
+               f"Recommended: '{SB_WIDTHS}' for 12-27 Mpx photos (~2 s per width and image).\n"
+               "Too few: fewer corners in difficult images.\nToo many / too large: slower (full size of a "
+               "27 Mpx photo takes several seconds).")
+        add_tooltip(lbl, tip)
+        add_tooltip(e, tip)
         row = tk.Frame(grid)
         row.grid(row=2, column=0, columnspan=12, sticky="w", pady=(2, 0))
         self._cb_detect_btn = tk.Button(row, text="Detect", font=("Arial", 9, "bold"), bg="#e8dcf5", width=10,
@@ -5004,7 +5126,10 @@ class CameraCalibrationNode(BaseNode):
         rows = ints("rows", "rows", 3)
         widths = ints("widths", "detect width", 0)
         flags = [self._SEARCH_FLAG_CHOICES[sv[k].get()] for k, _l in self._SEARCH_FLAGS]
-        return list(dict.fromkeys(cbs.build_settings(cols, rows, widths, *flags)))
+        out = cbs.build_settings(cols, rows, widths, *flags)
+        if sv["sb"].get() == "on":
+            out += cbs.build_settings([], [], ints("sb_widths", "SB widths", 0), [False], [False], [False], sb=True)
+        return list(dict.fromkeys(out))
 
     def _update_search_count(self) -> None:
         if self._search_win is None:
@@ -5018,8 +5143,10 @@ class CameraCalibrationNode(BaseNode):
         sv = self._search_vars
         parts = [len(set(cbs.parse_number_list(sv[k].get()).tolist())) for k in ("cols", "rows", "widths")]
         parts += [len(self._SEARCH_FLAG_CHOICES[sv[k].get()]) for k, _l in self._SEARCH_FLAGS]
+        n_sb = n - int(np.prod(parts))
         self._search_count_var.set(
-            f"{' x '.join(str(v) for v in parts)} = {n} settings per image  x  {n_img} images  =  "
+            f"{' x '.join(str(v) for v in parts)}{f' + {n_sb} SB' if n_sb > 0 else ''} = {n} settings per image  x  "
+            f"{n_img} images  =  "
             f"{n * n_img:,} detections  (repeated ones, e.g. a detect width wider than the image, run once)")
 
     def _on_open_search(self) -> None:
@@ -5072,9 +5199,28 @@ class CameraCalibrationNode(BaseNode):
             tip = "on / off / both (try with and without -- doubles the time)."
             add_tooltip(lbl, tip)
             add_tooltip(cb, tip)
+        lbl = tk.Label(f, text="SB detector", font=("Arial", 8))
+        lbl.grid(row=2, column=0, sticky="e", pady=(3, 0))
+        cb = ttk.Combobox(f, textvariable=sv["sb"], values=("on", "off"), state="readonly", width=6)
+        cb.grid(row=2, column=1, sticky="w", pady=(3, 0))
+        tip = ("Also try OpenCV's findChessboardCornersSB (Duda & Frese 2018) once per 'SB widths' value: it "
+               "finds the largest part of the board it can, whatever the columns / rows above, and copes with "
+               "blur and strong perspective. Its false corners (e.g. along a frame next to the board) are "
+               "removed by a saddle test.\nRecommended: on.")
+        add_tooltip(lbl, tip)
+        add_tooltip(cb, tip)
+        lbl = tk.Label(f, text="SB widths", font=("Arial", 8))
+        lbl.grid(row=2, column=2, sticky="e", padx=(8, 2), pady=(3, 0))
+        e = tk.Entry(f, textvariable=sv["sb_widths"], width=18)
+        e.grid(row=2, column=3, sticky="w", pady=(3, 0))
+        tip = ("Detect widths for the SB detector (0 = full size). Each width finds a different part of a "
+               f"difficult board; all are merged.\nRecommended: '{SB_WIDTHS}'.\nToo few: fewer corners.\n"
+               "Too many / too large: slower (~2 s per width and 27 Mpx image).")
+        add_tooltip(lbl, tip)
+        add_tooltip(e, tip)
         self._search_count_var = tk.StringVar()
         tk.Label(f, textvariable=self._search_count_var, font=("Arial", 8), fg="#334455", anchor="w").grid(
-            row=2, column=0, columnspan=6, sticky="w", pady=(3, 0))
+            row=3, column=0, columnspan=6, sticky="w", pady=(3, 0))
         for v in sv.values():
             v.trace_add("write", lambda *_a: self._on_search_field_changed())
 
@@ -5538,8 +5684,13 @@ class CameraCalibrationNode(BaseNode):
                          ("fast", cv2.CALIB_CB_FAST_CHECK)):
             if self._det_vars[key].get():
                 flags |= bit
+        sb_widths = cbs.parse_number_list(self._det_vars["sb_widths"].get()) if self._det_vars["sb"].get() else []
+        if sb_widths is None or any(v < 0 or v != int(v) for v in sb_widths):
+            messagebox.showerror("Detect", "SB widths: whole numbers 0 or more, e.g. '1000 1600 2000'.",
+                                 parent=self._dlg_parent())
+            return
         cfg = {"ncol": ncol, "nrow": nrow, "square": square, "square_y": square_y, "detect_flags": flags,
-               "max_width": max_width,
+               "max_width": max_width, "sb_widths": [int(v) for v in sb_widths],
                "subpix_win": 0, "subpix_criteria": (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001),
                "threads": threads}
         state = {"cancel": threading.Event(), "done": 0, "found": 0, "total": len(files),
@@ -5585,8 +5736,11 @@ class CameraCalibrationNode(BaseNode):
             ref = tuple(found[0]["size"])
             kept = [r for r in found if tuple(r["size"]) == ref]
             dropped, found = len(found) - len(kept), kept
+        n_sb = sum(1 for r in found if r.get("method") == "sb")
+        n_part = sum(1 for r in found if len(np.asarray(r["corners"]).reshape(-1, 2)) < st["cfg"]["ncol"] * st["cfg"]["nrow"])
         text = (f"{'Stopped' if st['cancel'].is_set() else 'Done'}: {len(results)} of {st['total']} images "
-                f"scanned, board found in {len(found)}.")
+                f"scanned, board found in {len(found)}"
+                + (f" ({n_sb} by the SB detector, {n_part} with a part of the board)." if n_sb else "."))
         if dropped:
             text += f" {dropped} image(s) with a different size than the first were dropped."
         self._set_cb_text(text)
@@ -5597,7 +5751,8 @@ class CameraCalibrationNode(BaseNode):
             return
         cands = [{"path": r["path"], "source_index": int(r["source_index"]),
                   "corners": np.asarray(r["corners"], dtype=np.float32).reshape(-1, 2),
-                  "rc": cbs.grid_rc(*np.asarray(r["corners"]).shape[:2]), "sharpness": float(r["sharpness"]),
+                  "rc": (np.asarray(r["rc"], np.int32) if r.get("rc") is not None
+                         else cbs.grid_rc(*np.asarray(r["corners"]).shape[:2])), "sharpness": float(r["sharpness"]),
                   "coverage": float(r["coverage"]), "center_dist": float(r["center_dist"]),
                   "size": tuple(int(v) for v in r["size"])} for r in found]
         cfg = {k: st["cfg"][k] for k in ("ncol", "nrow", "square", "square_y", "max_width")}
@@ -5770,8 +5925,11 @@ class CameraCalibrationNode(BaseNode):
                                                   "(and 'dvec in') and run the graph.", parent=self._dlg_parent())
             return
         D = np.zeros(0) if self._pin_D is None else np.asarray(self._pin_D, float).ravel()
-        if len(D) > 5 and self._model_var.get() == "simple":
-            self._model_var.set({8: "rational", 12: "thin_prism", 14: "tilted"}.get(len(D), "tilted"))
+        # The model must hold every NON-ZERO coefficient (k4 ... tau_y are rare, but must not be lost):
+        # widen it to the shortest OpenCV length that keeps the last non-zero one.
+        need = len(cp.trim_dist(D)) if len(D) else 5
+        if need > ce.DIST_MODELS.get(self._model_var.get(), 5):
+            self._model_var.set(next(m for m, n in ce.DIST_MODELS.items() if n >= need))
             self._build_param_grid()
         self._set_initial(K.reshape(3, 3), D)
 
@@ -6074,6 +6232,10 @@ class CameraCalibrationNode(BaseNode):
         return params
 
     def set_params(self, params: dict) -> None:
+        self.legacy_from, self.legacy_notes = None, []
+        if legacy_calib.is_camera_calib(params) or legacy_calib.is_chessboard_calibration(params):
+            self.legacy_from = "camera_calib" if legacy_calib.is_camera_calib(params) else "chessboard_calibration"
+            params, self.legacy_notes = legacy_calib.convert(params)
         self._model_var.set(params.get("model", "simple") if params.get("model") in ce.DIST_MODELS else "simple")
         fixed = set(params.get("fixed", DEFAULT_FIXED))
         for n, v in self._fix_vars.items():
@@ -6226,3 +6388,8 @@ class CameraCalibrationNode(BaseNode):
             self._loo_text = str(loo.get("text", ""))
         self._on_image_changed()
         self._refresh_all()
+        if params.get("legacy_solve") and self._res is None:
+            # The retired camera_calib node did not save its result: solve once.
+            self._solve_sync()
+            if self._res is None:
+                self.legacy_notes.append("the automatic solve failed -- open the node and press Solve.")

@@ -93,7 +93,7 @@ class ArrayAccumulatorNode(BaseNode):
       - row >  current height -> grow the table; any skipped rows in
                                   between are left as NaN "gap" rows
 
-    Example: optical flow outputs nextPts of shape (N, 1, 2) or (N, 2).
+    Example: optical flow outputs next_pts of shape (N, 1, 2) or (N, 2).
     This node flattens it to (N*2,) and writes it as one row. Connecting
     the tracker's own frame index to 'row' lets you go back and correct
     a single frame's row later without disturbing any other row.
@@ -728,13 +728,8 @@ class ArrayAccumulatorNode(BaseNode):
         self._init_state()
 
         # ── reset trigger (edge-detected) ───────────────────────────
-        raw_reset = inputs.get("reset")
-        reset_truthy_now = raw_reset is not None and self._coerce_bool_like(raw_reset)
-        reset_value_changed = raw_reset is not None and raw_reset != self._last_reset_value
-        if reset_truthy_now and (not self._reset_was_truthy or reset_value_changed):
+        if self.triggered(inputs, "reset"):                 # BaseNode.triggered: one reset per event
             self._clear()
-        self._reset_was_truthy = reset_truthy_now
-        self._last_reset_value = raw_reset
 
         if self._skip_next_data_write:
             self._skip_next_data_write = False

@@ -17,8 +17,9 @@ def test_renamed_calibration_node_loads_old_projects_and_retired_nodes_are_gone(
         app.set_node_registry(registry)
         assert app._node_type_map["camera_calibration"] is CameraCalibrationNode
         assert app._node_type_map["camera_calibration_unified"] is CameraCalibrationNode
-        assert "camera_calib" not in app._node_type_map                  # retired to recycle_bin/
-        assert "chessboard_calibration" not in app._node_type_map
+        # retired to recycle_bin/; their projects load as Camera Calibration (legacy_calib.py)
+        assert app._node_type_map["camera_calib"] is CameraCalibrationNode
+        assert app._node_type_map["chessboard_calibration"] is CameraCalibrationNode
         shown = [name for entries in registry.values() for name, _cls in entries]
         assert shown.count("Camera Calibration") == 1                    # one entry in the toolbox
         # a project saved with the old type name

@@ -94,15 +94,17 @@ PER CAMERA (selector at the top)
   The camera cannot be changed while a Solve, detection, sensitivity run
   or settings search of the shown camera is running.
 
-INPUT PINS (one value = camera 1; a list = one entry per camera)
+INPUT PINS (one value = camera 1; a list -- or an array with a leading
+camera axis -- = one entry per camera; CONVENTIONS.md "Several cameras")
   images        image(s)
-  objPtss       object points (N, 3), NaN = unknown. ONE array is used for
+  obj_pts       object points (N, 3), NaN = unknown. ONE array is used for
                 every camera (the shared points); a list gives one per camera.
-  imgPtss       image points (N, 2) per camera; NaN = not seen by that camera
+  img_pts       image points (N, 2) per camera, e.g. (C, N, 2); NaN = not
+                seen by that camera
                 'From input pins' / 'Follow input pins': rows are matched by
                 name P001, P002 ... (row k of the arrays); shared rows that
                 are not in the arrays are kept as they are.
-  filess        chessboard image files: a list of paths (camera 1) or a list
+  files         chessboard image files: a list of paths (camera 1) or a list
                 of such lists (one per camera)
   camParams in  initial cameras (camParams, see below), for 'Input
                 cmat/dvec -> initial' in the Solve tab
@@ -398,7 +400,7 @@ def _split_list(value, item_ndim: int) -> list:
 
 
 def _split_files(value) -> list:
-    """'filess': a path, a list of paths (camera 1) or a list of lists."""
+    """'files': a path, a list of paths (camera 1) or a list of lists."""
     if value is None:
         return []
     if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, np.ndarray)):
@@ -435,6 +437,9 @@ class CameraCalibration2Node(DetectMixin, NetworkMixin, CameraCalibrationNode):
 
     NODE_TYPE = "camera_calibration2"
     NODE_TYPE_ALIASES = ()
+    HIDDEN_IN_TOOLBOX = False
+    INPUT_PIN_ALIASES = {"obj_ptss": "obj_pts", "img_ptss": "img_pts", "filess": "files"}   # former names
+    OUTPUT_PIN_ALIASES: dict = {}
     DISPLAY_NAME = "Camera Calibration 2"
     SEARCH_KEYWORDS = CameraCalibrationNode.SEARCH_KEYWORDS + (
         "multi camera", "multiple cameras", "stereo", "camParams", "calibration 2")
@@ -966,10 +971,10 @@ class CameraCalibration2Node(DetectMixin, NetworkMixin, CameraCalibrationNode):
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[PinDef("images", PinType.ANY, "images", optional=True),
-                    PinDef("obj_ptss", PinType.ANY, "objPtss", optional=True),
-                    PinDef("img_ptss", PinType.ANY, "imgPtss", optional=True),
+                    PinDef("obj_pts", PinType.ANY, "objPts", optional=True),
+                    PinDef("img_pts", PinType.ANY, "imgPts", optional=True),
                     PinDef("cam_params_in", PinType.ARRAY, "camParams in", optional=True),
-                    PinDef("filess", PinType.ANY, "filess", optional=True)],
+                    PinDef("files", PinType.ANY, "files", optional=True)],
             outputs=[PinDef("cam_params", PinType.ARRAY, "camParams"),
                      PinDef("rms", PinType.ARRAY, "RMS"),
                      PinDef("rms_types", PinType.ARRAY, "RMS types"),
@@ -985,18 +990,18 @@ class CameraCalibration2Node(DetectMixin, NetworkMixin, CameraCalibrationNode):
 
     def compute(self, inputs: dict) -> dict:
         images = _split_list(inputs.get("images"), 3)
-        objs = _split_list(inputs.get("obj_ptss"), 2)
-        imgs = _split_list(inputs.get("img_ptss"), 2)
-        files = _split_files(inputs.get("filess"))
+        objs = _split_list(inputs.get("obj_pts"), 2)
+        imgs = _split_list(inputs.get("img_pts"), 2)
+        files = _split_files(inputs.get("files"))
         cams = cp.split(inputs.get("cam_params_in"))
         self._ensure_cameras(max(len(images), len(objs), len(imgs), len(files), len(cams), 1))
         shared_obj = objs[0] if len(objs) == 1 else None          # one objPts array: every camera's points
         for k in range(len(self._cams)):
             cam = cp.unpack(cams[k]) if k < len(cams) and cams[k] is not None else None
             sub = {"image": images[k] if k < len(images) else None,
-                   "object_points": shared_obj if shared_obj is not None and k < len(imgs) else
+                   "obj_pts": shared_obj if shared_obj is not None and k < len(imgs) else
                    (objs[k] if k < len(objs) else None),
-                   "image_points": imgs[k] if k < len(imgs) else None,
+                   "img_pts": imgs[k] if k < len(imgs) else None,
                    "files": files[k] if k < len(files) else None,
                    "cmat_in": None if cam is None else cam["K"], "dvec_in": None if cam is None else cam["D"]}
             with self._as_camera(k):

@@ -85,6 +85,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from scipy.interpolate import CubicSpline, interp1d
 from scipy.optimize import minimize_scalar
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.tooltip import add_tooltip
@@ -418,6 +419,7 @@ class StereoSyncNode(BaseNode):
     """
 
     NODE_TYPE = "stereo_sync"
+    INPUT_PIN_ALIASES = {'imgpts1': 'img_pts1', 'imgpts2': 'img_pts2'}          # former pin names (CONVENTIONS.md)
     DISPLAY_NAME = "Stereo Sync"
     CATEGORY = "process"
     SEARCH_KEYWORDS = ("stereo", "triangulation", "reprojection", "synchronization",
@@ -514,17 +516,18 @@ class StereoSyncNode(BaseNode):
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[
-                PinDef(name="cmat1", type=PinType.ARRAY, label="cmat1"),
-                PinDef(name="dvec1", type=PinType.ARRAY, label="dvec1"),
-                PinDef(name="rvec1", type=PinType.ARRAY, label="rvec1"),
-                PinDef(name="tvec1", type=PinType.ARRAY, label="tvec1"),
-                PinDef(name="imgpts1", type=PinType.ARRAY, label="imgpts1"),
+                PinDef(name="cam_params", type=PinType.ARRAY, label="camParams", optional=True),
+                PinDef(name="cmat1", type=PinType.ARRAY, label="cmat1", optional=True),
+                PinDef(name="dvec1", type=PinType.ARRAY, label="dvec1", optional=True),
+                PinDef(name="rvec1", type=PinType.ARRAY, label="rvec1", optional=True),
+                PinDef(name="tvec1", type=PinType.ARRAY, label="tvec1", optional=True),
+                PinDef(name="img_pts1", type=PinType.ARRAY, label="img_pts1"),
                 PinDef(name="t1", type=PinType.ARRAY, label="t1"),
-                PinDef(name="cmat2", type=PinType.ARRAY, label="cmat2"),
-                PinDef(name="dvec2", type=PinType.ARRAY, label="dvec2"),
-                PinDef(name="rvec2", type=PinType.ARRAY, label="rvec2"),
-                PinDef(name="tvec2", type=PinType.ARRAY, label="tvec2"),
-                PinDef(name="imgpts2", type=PinType.ARRAY, label="imgpts2"),
+                PinDef(name="cmat2", type=PinType.ARRAY, label="cmat2", optional=True),
+                PinDef(name="dvec2", type=PinType.ARRAY, label="dvec2", optional=True),
+                PinDef(name="rvec2", type=PinType.ARRAY, label="rvec2", optional=True),
+                PinDef(name="tvec2", type=PinType.ARRAY, label="tvec2", optional=True),
+                PinDef(name="img_pts2", type=PinType.ARRAY, label="img_pts2"),
                 PinDef(name="t2", type=PinType.ARRAY, label="t2"),
             ],
             outputs=[
@@ -697,16 +700,18 @@ class StereoSyncNode(BaseNode):
     # ══ Compute ═════════════════════════════════════════════════════
 
     def compute(self, inputs: dict) -> dict:
-        required = ("cmat1", "dvec1", "rvec1", "tvec1", "imgpts1", "t1",
-                    "cmat2", "dvec2", "rvec2", "tvec2", "imgpts2", "t2")
+        # cam_params rows 0 / 1 = cameras 1 / 2 (separate pins win; CONVENTIONS.md)
+        inputs = cp.fill_inputs(cp.fill_inputs(inputs, 0, "1"), 1, "2")
+        required = ("cmat1", "dvec1", "rvec1", "tvec1", "img_pts1", "t1",
+                    "cmat2", "dvec2", "rvec2", "tvec2", "img_pts2", "t2")
         if any(inputs.get(name) is None for name in required):
             self._clear_input_cache()
             return {"t2_sync": None, "t_shift": None, "points3d": None, "reproj_error": None}
 
         self._t1 = np.asarray(inputs["t1"], dtype=float)
         self._t2 = np.asarray(inputs["t2"], dtype=float)
-        imgpts1_raw = np.asarray(inputs["imgpts1"], dtype=float)
-        imgpts2_raw = np.asarray(inputs["imgpts2"], dtype=float)
+        imgpts1_raw = np.asarray(inputs["img_pts1"], dtype=float)
+        imgpts2_raw = np.asarray(inputs["img_pts2"], dtype=float)
 
         num_points1, num_points2 = imgpts1_raw.shape[0], imgpts2_raw.shape[0]
         if num_points1 != num_points2:

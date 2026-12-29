@@ -87,6 +87,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageTk
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.execution import ExecutionMode
 from node_editor.pin_types import PinDef, PinSchema, PinType
@@ -297,9 +298,7 @@ def normalize_settings(saved) -> dict:
         merged = [{**default_camera(i), **c} for i, c in enumerate(cams[:MAX_CAMERAS])
                   if isinstance(c, dict)]
         for cam in merged:
-            dist = list(cam.get("dist", []))[:8]
-            dist += [0.0] * (8 - len(dist))    # pad older 5-coefficient saves with zeros
-            cam["dist"] = dist
+            cam["dist"] = _dist_list(cam.get("dist", []))
         if merged:
             s["cameras"] = merged
     return s
@@ -395,11 +394,20 @@ def camera_matrix(width, height, hfov_deg) -> np.ndarray:
     return np.array([[f, 0.0, (width - 1) / 2.0], [0.0, f, (height - 1) / 2.0], [0.0, 0.0, 1.0]])
 
 
+def _dist_list(values) -> list:
+    """Distortion coefficients as saved: at least 8 (older 5-coefficient
+    saves are padded with zeros) and NEVER shortened below the last
+    non-zero one (k4 ... tau_y must not be lost, CONVENTIONS.md)."""
+    d = [float(v) for v in values]
+    n = max(8, len(cp.trim_dist(d)) if d else 8)
+    return (d + [0.0] * 14)[:n]
+
+
 def camera_model(cam: dict) -> dict:
     rvec, t, R = camera_extrinsics(cam["pos"], cam["view_dir"], cam["roll"])
     w, h = int(cam["width"]), int(cam["height"])
     return {"rvec": rvec, "t": t, "R": R, "K": camera_matrix(w, h, cam["hfov"]),
-            "dvec": np.asarray(cam["dist"], dtype=float).reshape(8),
+            "dvec": np.asarray(_dist_list(cam["dist"]), dtype=float),
             "C": np.asarray(cam["pos"], dtype=float), "w": w, "h": h}
 
 
@@ -513,7 +521,7 @@ def simulate_data(settings: dict) -> dict:
                          "reduce duration, fps or the number of points")
     nan = np.nan
     res = {"rvecs": np.zeros((C, 3)), "tvecs": np.zeros((C, 3)), "cmats": np.zeros((C, 3, 3)),
-           "dvecs": np.zeros((C, 8)), "img_sizes": np.zeros((C, 2)),
+           "dvecs": np.zeros((C, max(len(_dist_list(c["dist"])) for c in cams))), "img_sizes": np.zeros((C, 2)),
            "t_cam": np.full((C, S), nan), "n_frames": np.zeros(C, dtype=np.int64),
            "object_points": np.full((C, P, 3, S), nan),
            "image_points": np.full((C, P, 2, S), nan),
@@ -526,7 +534,8 @@ def simulate_data(settings: dict) -> dict:
     sigma, p_drop = float(out["point_noise"]), float(out["dropout_prob"])
     for k, cam in enumerate(cams):
         m = camera_model(cam)
-        res["rvecs"][k], res["tvecs"][k], res["cmats"][k], res["dvecs"][k] = m["rvec"], m["t"], m["K"], m["dvec"]
+        res["rvecs"][k], res["tvecs"][k], res["cmats"][k] = m["rvec"], m["t"], m["K"]
+        res["dvecs"][k, :len(m["dvec"])] = m["dvec"]
         res["img_sizes"][k] = (m["w"], m["h"])
         t = times[k]
         n = len(t)
@@ -895,6 +904,7 @@ class ImageDataSimulatorNode(BaseNode):
     # ── pins ────────────────────────────────────────────────────────────
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(inputs=[], outputs=[
+            PinDef("cam_params", PinType.ARRAY, "camParams"),
             PinDef("rvecs", PinType.ARRAY, "rvecs"), PinDef("tvecs", PinType.ARRAY, "tvecs"),
             PinDef("cmats", PinType.ARRAY, "cmats"), PinDef("dvecs", PinType.ARRAY, "dvecs"),
             PinDef("img_sizes", PinType.ARRAY, "imgSizes"),
@@ -923,7 +933,10 @@ class ImageDataSimulatorNode(BaseNode):
         # Internal storage (self._results) keeps the (C,P,3/2,S) layout the
         # simulation engine, .npz saving, and node-face status text all use;
         # only the OUTPUT PINS use the reordered axes below.
-        return {"rvecs": r["rvecs"], "tvecs": r["tvecs"], "cmats": r["cmats"], "dvecs": r["dvecs"],
+        # every camera in one (C, 17 + n) array (CONVENTIONS.md, "Camera parameters")
+        cams = cp.stack([cp.pack(tuple(r["img_sizes"][k]), r["rvecs"][k], r["tvecs"][k], r["cmats"][k], r["dvecs"][k])
+                         for k in range(len(r["rvecs"]))])
+        return {"cam_params": cams, "rvecs": r["rvecs"], "tvecs": r["tvecs"], "cmats": r["cmats"], "dvecs": r["dvecs"],
                 "img_sizes": r["img_sizes"], "n_frames": r["n_frames"],
                 "time_arrays": r["t_cam"],
                 "object_points": np.ascontiguousarray(r["object_points"].transpose(3, 0, 1, 2)),  # (C,P,3,S) -> (S,C,P,3)

@@ -2226,7 +2226,7 @@ Ctrl+H shows this help.
         def _done_cb(future, rid=req_id, lab=label, idx=index):
             try:
                 self.canvas.after(0, lambda: self._on_decode_done(rid, lab, idx, future))
-            except tk.TclError:
+            except (tk.TclError, RuntimeError):            # the window is gone (closing)
                 pass
 
         fut.add_done_callback(_done_cb)
@@ -2433,22 +2433,11 @@ Ctrl+H shows this help.
 
     def _emit_trigger_pulse(self, base_outputs: dict | None = None,
                             emit_batch_start: bool = False) -> None:
-        """Emit a high->low trigger pulse, optionally with a first-step pulse.
-
-        Only the high edge drives a full downstream recompute; the low/reset
-        edge is delivered as a cache-only update so trigger-consumers still see
-        a correct 1->0 transition without re-running downstream nodes a second
-        time (which would double their expensive compute() work, e.g. an
-        Undistortion node or an Image Save node in Continuous mode).
-
-        Because the low/reset edge never reaches a downstream node's compute(),
-        edge-detecting trigger consumers (Template Match, Optical Flow, Image
-        Save's Triggered mode, ...) never observe a real 1->0 transition
-        between two pulses. A fixed 1.0 high value would then look like "no
-        change" on the second and later pulses and get silently ignored, so
-        each high pulse instead carries a monotonically increasing counter --
-        the same "ever-incrementing counter-style trigger" value those nodes
-        already special-case in their edge detection.
+        """Push one trigger EVENT: 'trigger' carries the next event number
+        (and 'batch_start' too on the first step of a batch), the convention
+        of every trigger pin (CONVENTIONS.md, "Triggers"): consumers fire once
+        per new number, so nothing has to go back to 0 afterwards and a
+        recompute for another reason does not repeat the event.
         """
         if not self._on_output_ready:
             return
@@ -2456,15 +2445,12 @@ Ctrl+H shows this help.
         pulse_outputs = dict(base_outputs or {})
         pulse_outputs["trigger"] = float(self._trigger_pulse_counter)
         if emit_batch_start:
-            pulse_outputs["batch_start"] = 1.0
+            pulse_outputs["batch_start"] = self.next_trigger("batch_start")
+        else:
+            pulse_outputs["batch_start"] = self.last_trigger("batch_start")
+        # Event numbers (CONVENTIONS.md, "Triggers"): no reset to 0 afterwards --
+        # consumers fire once per new number, so a repeated value is no event.
         self._on_output_ready(self.node_id, pulse_outputs)
-
-        reset_outputs = dict(base_outputs or {})
-        reset_outputs["trigger"] = 0.0
-        if emit_batch_start:
-            reset_outputs["batch_start"] = 0.0
-        reset_outputs["_cache_only"] = True
-        self._on_output_ready(self.node_id, reset_outputs)
 
     def push_output(self, outputs: dict) -> None:
         """
@@ -2540,9 +2526,11 @@ Ctrl+H shows this help.
             }
 
         if trigger_is_linked or current_trigger_is_linked:
-            if trigger_is_linked and self._truthy_trigger(inputs.get("trigger")):
+            # One step per trigger EVENT (BaseNode.triggered): a recompute for
+            # another reason must not step again.
+            if trigger_is_linked and self.triggered(inputs, "trigger"):
                 self._move_batch_current("next", ask=False)
-            if current_trigger_is_linked and self._truthy_trigger(inputs.get("current_trigger")):
+            if current_trigger_is_linked and self.triggered(inputs, "current_trigger"):
                 self._move_batch_current("current", ask=False)
             # A truthy pulse already pushed frame output and the trigger pulse
             # through push_output(). Avoid emitting a second sync-path payload
@@ -2670,7 +2658,7 @@ Ctrl+H shows this help.
                 frame = None
             try:
                 self.canvas.after(0, lambda: on_ready(frame))
-            except tk.TclError:
+            except (tk.TclError, RuntimeError):            # the window is gone (closing)
                 pass
 
         future.add_done_callback(_done)

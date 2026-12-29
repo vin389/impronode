@@ -243,6 +243,8 @@ class CoordSys3PointsNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE = "coord_sys_3points"
+    INPUT_PIN_ALIASES = {'objectPoints': 'obj_pts'}          # former pin names (CONVENTIONS.md)
+    OUTPUT_PIN_ALIASES = {'angleB_deg': 'angle_b_deg'}
     DISPLAY_NAME = "CoordSys-3Points"
     CATEGORY = "process"
     NODE_WIDTH = 210
@@ -251,12 +253,12 @@ class CoordSys3PointsNode(BaseNode):
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[
-                PinDef("objectPoints", PinType.ARRAY, "objPts", shape=(3, 3), dtype="float64"),
+                PinDef("obj_pts", PinType.ARRAY, "objPts", shape=(3, 3), dtype="float64"),
             ],
             outputs=[
                 PinDef("r44", PinType.ARRAY, "r44", shape=(4, 4), dtype="float64"),
                 PinDef("r44_inv", PinType.ARRAY, "r44_inv", shape=(4, 4), dtype="float64"),
-                PinDef("angleB_deg", PinType.SCALAR, "angleB"),
+                PinDef("angle_b_deg", PinType.SCALAR, "angleB"),
             ],
         )
 
@@ -285,7 +287,7 @@ class CoordSys3PointsNode(BaseNode):
             tags=(self.node_id,),
         )
 
-        self._status_var = tk.StringVar(value="waiting for objectPoints")
+        self._status_var = tk.StringVar(value="waiting for obj_pts")
         status_lbl = tk.Label(
             self.canvas,
             textvariable=self._status_var,
@@ -309,14 +311,14 @@ class CoordSys3PointsNode(BaseNode):
     def _coerce_object_points(value) -> np.ndarray:
         arr = np.asarray(value, dtype=np.float64)
         if arr.size < 9:
-            raise ValueError("objectPoints needs at least 9 values")
+            raise ValueError("obj_pts needs at least 9 values")
         pts = arr.reshape(-1)[:9].reshape(3, 3)
         return pts
 
     def compute(self, inputs: dict) -> dict:
-        raw = inputs.get("objectPoints")
+        raw = inputs.get("obj_pts")
         if raw is None:
-            self._status_var.set("missing objectPoints")
+            self._status_var.set("missing obj_pts")
             self.set_status("missing", "#cc6666")
             return {}
 
@@ -357,7 +359,7 @@ class CoordSys3PointsNode(BaseNode):
             return {
                 "r44": r44,
                 "r44_inv": r44_inv,
-                "angleB_deg": angle_b_deg,
+                "angle_b_deg": angle_b_deg,
             }
         except Exception as e:
             self._status_var.set(f"error: {e}")

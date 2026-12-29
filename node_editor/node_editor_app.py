@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 import tkinter.font as tkfont
 from pathlib import Path
+import shutil
 import time
 import traceback
 from typing import Type
@@ -517,6 +518,8 @@ class NodeEditorApp:
         category = self._toolbox_register_category
         for display_name, cls in node_types:
             self._register_node_type(cls)
+            if getattr(cls, "HIDDEN_IN_TOOLBOX", False):
+                continue                     # loads old projects, not offered for new graphs
             entry_category = category or (getattr(cls, "CATEGORY", "misc") or "misc")
             self._ensure_toolbox_category(entry_category)
 
@@ -2683,10 +2686,26 @@ class NodeEditorApp:
             height = int(n.get("height", cls.NODE_HEIGHT))
             params = n.get("params", {}) or {}
             node_name = str(n.get("node_name", "") or "")
+            converted = cls.convert_legacy(node_type, params) if node_type != cls.NODE_TYPE else None
+            if converted is not None:                         # a retired node type: its settings converted
+                params = converted[0]
             self._create_node_instance(cls, node_id, x, y, width, height, params, node_name=node_name)
+            if converted is not None and node_id in self.canvas_nodes:
+                self.canvas_nodes[node_id].legacy_from = node_type
+                self.canvas_nodes[node_id].legacy_notes = list(converted[1])
 
         if timing is not None:
             self._timing_mark(f"creating {len(self.canvas_nodes)} nodes + restoring their settings")
+        # Retired node types converted on load (e.g. camera_calib -> Camera Calibration):
+        # report it, and keep a copy of the original file before it is first overwritten.
+        self._project_converted = False
+        for nid, node in self.canvas_nodes.items():
+            old = getattr(node, "legacy_from", None)
+            if old:
+                self._project_converted = True
+                issues.append(f"Node {nid} ({node.get_inspector_title() if hasattr(node, 'get_inspector_title') else ''})"
+                              f" was converted from the retired '{old}' node."
+                              + "".join(f" {n[:1].upper()}{n[1:]}" for n in getattr(node, "legacy_notes", [])))
         for lk in links_data:
             # trigger=False: restoring N links would otherwise recompute the
             # downstream subgraph N times (once per add_link call) before the
@@ -2705,6 +2724,12 @@ class NodeEditorApp:
                 src_pin = getattr(src_obj, "OUTPUT_PIN_ALIASES", {}).get(src_pin, src_pin)
             if dst_obj is not None:
                 dst_pin = getattr(dst_obj, "INPUT_PIN_ALIASES", {}).get(dst_pin, dst_pin)
+            if src_pin is None or dst_pin is None:
+                # An alias of None: the pin no longer exists (a retired node was converted).
+                issues.append(f"Link {lk.get('src_node', '')}.{lk.get('src_pin', '')} -> {lk.get('dst_node', '')}."
+                              f"{lk.get('dst_pin', '')} dropped: pin "
+                              f"'{lk.get('src_pin') if src_pin is None else lk.get('dst_pin')}' no longer exists.")
+                continue
             ok = self._draw_link(
                 src_id,
                 src_pin,
@@ -2923,7 +2948,10 @@ class NodeEditorApp:
             size = sum(len(v) for v in data.values())
             self._timing_mark(f"collecting the settings of {len(nodes)} nodes (arrays encoded)"
                               + (f", {len(data)} data item(s) {size / 1e6:.1f} MB" if data else ""))
+            backup = self._backup_before_conversion(self._project_path)
             save_project(self._project_path, nodes, links, meta, data=data)
+            if backup:
+                self._append_project_progress(f"The original (old-format) file was kept as {backup.name}.")
             self._timing_mark("writing the project file")
             self._set_clean()
             self._remember_recent_project(self._project_path)
@@ -2937,6 +2965,23 @@ class NodeEditorApp:
             messagebox.showerror("Save Failed", str(e), parent=self.root)
             return False
 
+    def _backup_before_conversion(self, path) -> Path | None:
+        """Before a project whose retired nodes were converted on load is
+        overwritten the first time: copy the original file to
+        '<name>.before-conversion<.xlsx>' (once; an existing copy is kept)."""
+        if not getattr(self, "_project_converted", False):
+            return None
+        self._project_converted = False
+        src = Path(path)
+        dst = src.with_name(f"{src.stem}.before-conversion{src.suffix}")
+        if not src.exists() or dst.exists():
+            return None
+        try:
+            shutil.copy2(src, dst)
+        except OSError:
+            return None
+        return dst
+
     def _file_save_as(self) -> bool:
         path = filedialog.asksaveasfilename(
             parent=self.root,
@@ -2949,6 +2994,8 @@ class NodeEditorApp:
             return False
 
         previous_path = self._project_path
+        if previous_path and Path(path).resolve() != Path(previous_path).resolve():
+            self._project_converted = False         # the original file is not overwritten: no copy needed
         self._set_project_path(path)
         ok = self._file_save()
         if not ok:

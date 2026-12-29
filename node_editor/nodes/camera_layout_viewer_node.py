@@ -7,6 +7,7 @@ from tkinter import ttk
 import numpy as np
 import cv2
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
@@ -29,7 +30,7 @@ Supports up to 2 cameras.
 
 INPUT PINS (per camera N = 1, 2 -- all optional)
 --------------------------------------------------
-imgsizeN   ARRAY  [width, height] in pixels. Needed to know how wide
+img_sizeN  ARRAY  [width, height] in pixels. Needed to know how wide
                   the frustum is; without it that camera is skipped.
 cmatN      ARRAY  3x3 intrinsic matrix. fx, fy set the FOV; cx, cy
                   shift the frustum for an off-centre principal point.
@@ -264,6 +265,7 @@ class CameraLayoutViewerNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE = "camera_layout_viewer"
+    INPUT_PIN_ALIASES = {'imgsize1': 'img_size1', 'imgsize2': 'img_size2'}          # former pin names (CONVENTIONS.md)
     DISPLAY_NAME = "Camera Layout Viewer"
     CATEGORY = "visualize"
     SEARCH_KEYWORDS = ("camera", "extrinsics", "frustum", "pose", "rig",
@@ -298,10 +300,10 @@ class CameraLayoutViewerNode(BaseNode):
     # ── schema ────────────────────────────────────────────────────
 
     def get_pin_schema(self) -> PinSchema:
-        inputs = []
+        inputs = [PinDef("cam_params", PinType.ARRAY, "camParams", optional=True)]
         for n in (1, 2):
             inputs.extend([
-                PinDef(f"imgsize{n}", PinType.ARRAY, f"size{n}", optional=True),
+                PinDef(f"img_size{n}", PinType.ARRAY, f"size{n}", optional=True),
                 PinDef(f"cmat{n}", PinType.ARRAY, f"cmat{n}", optional=True),
                 PinDef(f"dvec{n}", PinType.ARRAY, f"dvec{n}", optional=True),
                 PinDef(f"rvec{n}", PinType.ARRAY, f"rvec{n}", optional=True),
@@ -967,7 +969,7 @@ class CameraLayoutViewerNode(BaseNode):
             return None
 
     def _build_camera(self, n: int, inputs: dict, depth: float) -> dict | None:
-        img = self._coerce_imgsize(inputs.get(f"imgsize{n}"))
+        img = self._coerce_imgsize(inputs.get(f"img_size{n}"))
         cmat = self._coerce_cmat(inputs.get(f"cmat{n}"))
         rvec = self._coerce_vec3(inputs.get(f"rvec{n}"))
         tvec = self._coerce_vec3(inputs.get(f"tvec{n}"))
@@ -993,6 +995,8 @@ class CameraLayoutViewerNode(BaseNode):
     def compute(self, inputs: dict) -> dict:
         self._init_state()
         self._rebuild_grids()
+        # cam_params rows 0 / 1 = cameras 1 / 2 (separate pins win; CONVENTIONS.md)
+        inputs = cp.fill_inputs(cp.fill_inputs(inputs, 0, "1"), 1, "2")
 
         # Pass 1: poses only, with a provisional depth, so we can size
         # the frustums against the whole scene (grids + baseline) rather

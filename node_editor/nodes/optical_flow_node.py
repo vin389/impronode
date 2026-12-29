@@ -22,7 +22,7 @@ LK_TIPS = {
 				"it moves less than 'eps' pixels, 3 = whichever comes first. Larger count / "
 				"smaller eps = more precise but slower.",
 	"flags": "OpenCV option flags (add them up): 0 = none; 4 = start from the points given on "
-			 "the 'nextPts' pin instead of the previous positions (a good guess helps large "
+			 "the 'next_pts' pin instead of the previous positions (a good guess helps large "
 			 "motions); 8 = use the minimum eigenvalue as the error measure.",
 	"min_eig": "Points whose surroundings have too little texture (flat, uniform areas) cannot "
 			   "be tracked reliably and are marked as lost. Larger = rejects more weak points.",
@@ -39,6 +39,8 @@ class OpticalFlowNode(BaseNode):
 
 	EXECUTION_MODE = ExecutionMode.BACKGROUND
 	NODE_TYPE = "optical_flow"
+	INPUT_PIN_ALIASES = {'prevImg': 'prev_img', 'nextImg': 'next_img', 'prevPts': 'prev_pts', 'nextPts': 'next_pts', 'winSize': 'win_size', 'maxLevel': 'max_level', 'minEigThreshold': 'min_eig_threshold'}          # former pin names (CONVENTIONS.md)
+	OUTPUT_PIN_ALIASES = {'nextPts': 'next_pts'}
 	DISPLAY_NAME = "Optical Flow"
 	CATEGORY = "process"
 	SEARCH_KEYWORDS = ("optical", "flow", "of", "lucas pyr", "lucas", "pyr", "lk")
@@ -55,15 +57,15 @@ class OpticalFlowNode(BaseNode):
 	_DEFAULT_FLAGS = 0
 	_DEFAULT_MIN_EIG_THRESHOLD = 1e-4
 	_FLOW_INPUT_PINS = (
-		"prevImg",
-		"nextImg",
-		"prevPts",
-		"nextPts",
-		"winSize",
-		"maxLevel",
+		"prev_img",
+		"next_img",
+		"prev_pts",
+		"next_pts",
+		"win_size",
+		"max_level",
 		"criteria",
 		"flags",
-		"minEigThreshold",
+		"min_eig_threshold",
 	)
 
 	HELP_TEXT = (
@@ -71,16 +73,16 @@ class OpticalFlowNode(BaseNode):
 		"Purpose:\n"
 		"- Run cv2.calcOpticalFlowPyrLK on demand.\n\n"
 		"Input Pins:\n"
-		"- prevImg [IMAGE]: previous frame (required).\n"
-		"- nextImg [IMAGE]: current/next frame (required).\n"
-		"- prevPts [ARRAY float32 Nx2]: points to track (required).\n"
-		"- nextPts [ARRAY float32 Nx2, optional]: initial guess points.\n"
-		"- winSize [ARRAY int32 size-2, optional]: LK search window, default [21, 21].\n"
-		"- maxLevel [SCALAR, optional]: pyramid max level, default 3.\n"
+		"- prev_img [IMAGE]: previous frame (required).\n"
+		"- next_img [IMAGE]: current/next frame (required).\n"
+		"- prev_pts [ARRAY float32 Nx2]: points to track (required).\n"
+		"- next_pts [ARRAY float32 Nx2, optional]: initial guess points.\n"
+		"- win_size [ARRAY int32 size-2, optional]: LK search window, default [21, 21].\n"
+		"- max_level [SCALAR, optional]: pyramid max level, default 3.\n"
 		"- criteria [ARRAY size-3, optional]: [type, maxCount, epsilon],\n"
 		"  default [EPS|COUNT, 30, 0.01].\n"
 		"- flags [SCALAR, optional]: cv2 calcOpticalFlowPyrLK flags, default 0.\n"
-		"- minEigThreshold [SCALAR, optional]: default 1e-4.\n"
+		"- min_eig_threshold [SCALAR, optional]: default 1e-4.\n"
 		"- trig [TRIGGER, optional]: while false, inputs are buffered\n"
 		"  without computing; on each truthy pulse OR each new value while\n"
 		"  already truthy (so an ever-incrementing counter works too), compute\n"
@@ -88,7 +90,7 @@ class OpticalFlowNode(BaseNode):
 		"  arrives, the pulse stays queued and fires automatically as soon as\n"
 		"  they become available -- no need to re-trigger.\n\n"
 		"Output Pins:\n"
-		"- nextPts [ARRAY float32 Nx2]: tracked output points.\n"
+		"- next_pts [ARRAY float32 Nx2]: tracked output points.\n"
 		"- status [ARRAY uint8 N]: 1 means tracked successfully, 0 means failed.\n"
 		"- err [ARRAY float32 N]: per-point tracking error from OpenCV.\n"
 	)
@@ -127,19 +129,19 @@ class OpticalFlowNode(BaseNode):
 	def get_pin_schema(self) -> PinSchema:
 		return PinSchema(
 			inputs=[
-				PinDef("prevImg", PinType.IMAGE, "prev"),
-				PinDef("nextImg", PinType.IMAGE, "next"),
-				PinDef("prevPts", PinType.ARRAY, "prevPts", shape=(-1, 2), dtype="float32"),
-				PinDef("nextPts", PinType.ARRAY, "nextPts", optional=True, shape=(-1, 2), dtype="float32"),
-				PinDef("winSize", PinType.ARRAY, "win", optional=True, shape=(2,), dtype="int32"),
-				PinDef("maxLevel", PinType.SCALAR, "lvl", optional=True),
+				PinDef("prev_img", PinType.IMAGE, "prev"),
+				PinDef("next_img", PinType.IMAGE, "next"),
+				PinDef("prev_pts", PinType.ARRAY, "prev_pts", shape=(-1, 2), dtype="float32"),
+				PinDef("next_pts", PinType.ARRAY, "next_pts", optional=True, shape=(-1, 2), dtype="float32"),
+				PinDef("win_size", PinType.ARRAY, "win", optional=True, shape=(2,), dtype="int32"),
+				PinDef("max_level", PinType.SCALAR, "lvl", optional=True),
 				PinDef("criteria", PinType.ARRAY, "crit", optional=True, shape=(3,)),
 				PinDef("flags", PinType.SCALAR, "flags", optional=True),
-				PinDef("minEigThreshold", PinType.SCALAR, "eig", optional=True),
+				PinDef("min_eig_threshold", PinType.SCALAR, "eig", optional=True),
 				PinDef("trig", PinType.TRIGGER, "trig", optional=True),
 			],
 			outputs=[
-				PinDef("nextPts", PinType.ARRAY, "nextPts", shape=(-1, 2), dtype="float32"),
+				PinDef("next_pts", PinType.ARRAY, "next_pts", shape=(-1, 2), dtype="float32"),
 				PinDef("status", PinType.ARRAY, "status", shape=(-1,), dtype="uint8"),
 				PinDef("err", PinType.ARRAY, "err", shape=(-1,), dtype="float32"),
 			],
@@ -202,7 +204,7 @@ class OpticalFlowNode(BaseNode):
 		tk.Entry(grid, textvariable=self._win_w_var, width=6, justify="center").grid(row=0, column=1, sticky="w", pady=2)
 		tk.Entry(grid, textvariable=self._win_h_var, width=6, justify="center").grid(row=0, column=2, sticky="w", padx=(4, 0), pady=2)
 
-		tk.Label(grid, text="maxLevel", font=("Arial", 8)).grid(row=1, column=0, sticky="w", padx=(0, 6), pady=2)
+		tk.Label(grid, text="max_level", font=("Arial", 8)).grid(row=1, column=0, sticky="w", padx=(0, 6), pady=2)
 		tk.Entry(grid, textvariable=self._max_level_var, width=10, justify="center").grid(row=1, column=1, columnspan=2, sticky="w", pady=2)
 
 		tk.Label(grid, text="criteria (type,count,eps)", font=("Arial", 8)).grid(row=2, column=0, sticky="w", padx=(0, 6), pady=2)
@@ -213,7 +215,7 @@ class OpticalFlowNode(BaseNode):
 		tk.Label(grid, text="flags", font=("Arial", 8)).grid(row=3, column=0, sticky="w", padx=(0, 6), pady=2)
 		tk.Entry(grid, textvariable=self._flags_var, width=10, justify="center").grid(row=3, column=1, columnspan=2, sticky="w", pady=2)
 
-		tk.Label(grid, text="minEigThreshold", font=("Arial", 8)).grid(row=4, column=0, sticky="w", padx=(0, 6), pady=2)
+		tk.Label(grid, text="min_eig_threshold", font=("Arial", 8)).grid(row=4, column=0, sticky="w", padx=(0, 6), pady=2)
 		tk.Entry(grid, textvariable=self._min_eig_var, width=10, justify="center").grid(row=4, column=1, columnspan=2, sticky="w", pady=2)
 
 		tk.Button(grid, text="Reset Defaults", command=self._reset_lk_defaults).grid(
@@ -296,7 +298,7 @@ class OpticalFlowNode(BaseNode):
 		self.set_status("waiting", "#666666")
 
 	def _sync_buffer(self, inputs: dict) -> None:
-		persistent_pins = {"prevPts", "nextPts"}
+		persistent_pins = {"prev_pts", "next_pts"}
 		for pin_name in self._FLOW_INPUT_PINS:
 			has_value = pin_name in inputs and inputs[pin_name] is not None
 			if has_value:
@@ -323,7 +325,7 @@ class OpticalFlowNode(BaseNode):
 
 	def _missing_required_inputs(self) -> list[str]:
 		missing: list[str] = []
-		for pin_name in ("prevImg", "nextImg", "prevPts"):
+		for pin_name in ("prev_img", "next_img", "prev_pts"):
 			if self._buffered_inputs.get(pin_name) is None:
 				missing.append(pin_name)
 		return missing
@@ -408,25 +410,25 @@ class OpticalFlowNode(BaseNode):
 		inspector_win_size, inspector_max_level, inspector_criteria, inspector_flags, inspector_min_eig = \
 			self._lk_defaults_from_inspector()
 
-		raw_prev = self._buffered_inputs.get("prevImg")
-		raw_next = self._buffered_inputs.get("nextImg")
-		raw_prev_pts = self._buffered_inputs.get("prevPts")
+		raw_prev = self._buffered_inputs.get("prev_img")
+		raw_next = self._buffered_inputs.get("next_img")
+		raw_prev_pts = self._buffered_inputs.get("prev_pts")
 
 		if raw_prev is None or raw_next is None or raw_prev_pts is None:
-			raise ValueError("prevImg, nextImg, and prevPts are required")
+			raise ValueError("prev_img, next_img and prev_pts are required")
 
-		prev_img = self._coerce_image(raw_prev, "prevImg")
-		next_img = self._coerce_image(raw_next, "nextImg")
-		prev_pts = self._coerce_points(raw_prev_pts, "prevPts")
+		prev_img = self._coerce_image(raw_prev, "prev_img")
+		next_img = self._coerce_image(raw_next, "next_img")
+		prev_pts = self._coerce_points(raw_prev_pts, "prev_pts")
 
-		raw_next_pts = self._buffered_inputs.get("nextPts")
-		next_pts = None if raw_next_pts is None else self._coerce_points(raw_next_pts, "nextPts")
+		raw_next_pts = self._buffered_inputs.get("next_pts")
+		next_pts = None if raw_next_pts is None else self._coerce_points(raw_next_pts, "next_pts")
 
-		raw_win = self._buffered_inputs.get("winSize")
-		win_size = inspector_win_size if raw_win is None else self._coerce_size2(raw_win, "winSize")
+		raw_win = self._buffered_inputs.get("win_size")
+		win_size = inspector_win_size if raw_win is None else self._coerce_size2(raw_win, "win_size")
 
-		raw_level = self._buffered_inputs.get("maxLevel")
-		max_level = inspector_max_level if raw_level is None else self._coerce_int(raw_level, "maxLevel")
+		raw_level = self._buffered_inputs.get("max_level")
+		max_level = inspector_max_level if raw_level is None else self._coerce_int(raw_level, "max_level")
 
 		raw_criteria = self._buffered_inputs.get("criteria")
 		criteria = inspector_criteria if raw_criteria is None else self._coerce_criteria(raw_criteria)
@@ -434,7 +436,7 @@ class OpticalFlowNode(BaseNode):
 		raw_flags = self._buffered_inputs.get("flags")
 		flags = inspector_flags if raw_flags is None else self._coerce_int(raw_flags, "flags")
 
-		raw_min_eig = self._buffered_inputs.get("minEigThreshold")
+		raw_min_eig = self._buffered_inputs.get("min_eig_threshold")
 		min_eig_threshold = inspector_min_eig if raw_min_eig is None else float(raw_min_eig)
 
 		next_pts_out, status, err = cv2.calcOpticalFlowPyrLK(
@@ -465,7 +467,7 @@ class OpticalFlowNode(BaseNode):
 			err_arr = np.asarray(err, dtype=np.float32).reshape(-1)
 
 		return {
-			"nextPts": next_pts_arr,
+			"next_pts": next_pts_arr,
 			"status": status_arr,
 			"err": err_arr,
 		}
@@ -480,9 +482,8 @@ class OpticalFlowNode(BaseNode):
 			# a differently-named pin.
 			raw_trig = inputs.get("enableOnce")
 
-		is_truthy_now = raw_trig is not None and self._coerce_bool_like(raw_trig)
-		was_truthy_before = self._trig_was_truthy
-		value_changed = raw_trig is not None and raw_trig != self._last_trig_value
+		# One run per trigger EVENT (BaseNode.triggered, CONVENTIONS.md "Triggers").
+		new_event = self.triggered({"trig": raw_trig}, "trig")
 
 		# A new pulse is either a classic rising edge (falsy -> truthy, for
 		# boolean pulse-style trigger sources), OR the value simply changed
@@ -492,14 +493,8 @@ class OpticalFlowNode(BaseNode):
 		# was the actual bug: once latched high by the first truthy value,
 		# every later truthy value, no matter how different, was treated as
 		# "still the same held-high signal" and silently ignored).
-		if is_truthy_now and (not was_truthy_before or value_changed):
+		if new_event:
 			self._trigger_pending = True
-
-		# Record what we observed this call for the NEXT call's comparison,
-		# regardless of whether a pulse fired, whether inputs were missing,
-		# or whether anything downstream actually ran.
-		self._trig_was_truthy = is_truthy_now
-		self._last_trig_value = raw_trig
 
 		if not self._trigger_pending:
 			self._last_warn_key = None

@@ -1563,7 +1563,7 @@ def refine(ex: ExifTimes, params: RefineParams | None = None, edits: ManualEdits
             fin = np.flatnonzero(np.isfinite(te))
             if len(fin) >= 2:
                 ref_line[rng] = np.interp(rng, rng[[fin[0], fin[-1]]], te[[fin[0], fin[-1]]])
-            sl = np.concatenate([[0], np.cumsum(steps(np.diff(te)))])
+            sl = _unstable_slots(te, T0 * c1)
         off = 0 if last_slot is None else last_slot + int(steps(np.array([t_est[s.start] - t_est[s.start - 1]]))[0])
         slot[rng] = sl - sl[0] + off
         last_slot = int(slot[s.stop])
@@ -1584,6 +1584,43 @@ def refine(ex: ExifTimes, params: RefineParams | None = None, edits: ManualEdits
             "sigma_c0": float(math.sqrt(max(cov[0, 0], 0))), "sigma_c1": float(math.sqrt(max(cov[1, 1], 0)))},
         quant_mode_used=sol["mode"], T0=T0, eps=eps, dt_min=dt_min, dt_max=dt_max, warnings=warnings,
     )
+
+
+def _unstable_slots(te: np.ndarray, T: float) -> np.ndarray:
+    """Slots of the photos of an unstable run (times te, interval T).
+
+    The timestamps jitter there (e.g. steps of 3 s then 1 s for a 2 s
+    timer: one photo stamped late): rounding every step on its own counts a
+    missed shot at each long step. Instead, every time is first pulled down
+    to the lower envelope of the next photos minus whole intervals (a late
+    stamp is undone, a real gap stays), then rounded against one common
+    phase of the run (the mean phase), so only a gap that stays adds
+    slots. Slots always increase by at least 1."""
+    n = len(te)
+    out = np.zeros(n, np.int64)
+    fin = np.flatnonzero(np.isfinite(te))
+    if n < 2 or len(fin) == 0 or not (T > 0):
+        return np.arange(n, dtype=np.int64)
+    rel = te - te[fin[0]]
+    # a late timestamp (write delay) is bounded by the next photos, which
+    # cannot be earlier than one interval each: lower envelope over 3 ahead
+    env = rel.copy()
+    for d in range(1, 4):
+        nxt = np.full(n, np.nan)
+        nxt[:n - d] = rel[d:] - d * T
+        env = np.fmin(env, nxt)
+    rel = np.where(np.isfinite(rel), env, np.nan)
+    ang = 2 * np.pi * np.mod(rel[fin], T) / T
+    phase = float(np.angle(np.mean(np.exp(1j * ang)))) * T / (2 * np.pi)
+    k = np.round((rel - phase) / T)
+    prev = None
+    for i in range(n):
+        if not np.isfinite(k[i]):
+            out[i] = 0 if prev is None else prev + 1
+        else:
+            out[i] = int(k[i]) if prev is None else max(int(k[i]), prev + 1)
+        prev = out[i]
+    return out - out[0]
 
 
 def _empty_result(ex: ExifTimes, flags, warnings) -> RefineResult:

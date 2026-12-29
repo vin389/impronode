@@ -101,3 +101,28 @@ def split(value) -> list:
         return [a.ravel() if unpack(a) is not None else None]
     a = a.reshape(-1, a.shape[-1])
     return [row.copy() if unpack(row) is not None else None for row in a]
+
+
+def fill_inputs(inputs: dict, row: int = 0, suffix: str = "", pin: str = "cam_params",
+                size_key: str | None = None) -> dict:
+    """A copy of a node's `inputs` where the OpenCV pieces of one camera --
+    'cmat', 'dvec', 'rvec', 'tvec' and the image size (each + `suffix`, e.g.
+    'cmat1') -- that are not given are taken from row `row` of the
+    'cam_params' input (CONVENTIONS.md, "Camera parameters"). A separate
+    pin that IS given wins, so e.g. the intrinsics can come from cam_params
+    and the pose of every frame from 'rvec' / 'tvec'. The distortion is the
+    full one of the camera: unpack keeps every coefficient up to the last
+    non-zero one (k4 ... tau_y included). size_key: the input name of the
+    image size (default 'img_size' + suffix)."""
+    out = dict(inputs or {})
+    rows = split(out.get(pin))
+    if not (0 <= row < len(rows)) or rows[row] is None:
+        return out
+    cam = unpack(rows[row])
+    parts = {"cmat" + suffix: cam["K"], "dvec" + suffix: cam["D"], "rvec" + suffix: cam["rvec"],
+             "tvec" + suffix: cam["tvec"],
+             size_key or "img_size" + suffix: None if cam["size"] is None else np.array(cam["size"], np.int64)}
+    for key, value in parts.items():
+        if out.get(key) is None and value is not None:
+            out[key] = value
+    return out

@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
@@ -519,6 +520,7 @@ class StructuralMeshViewerNode(BaseNode):
                 PinDef("x_hint", PinType.ARRAY, "xHint", optional=True),
                 PinDef("normal_hint", PinType.ARRAY, "nHint", optional=True),
                 PinDef("img_files", PinType.STRING, "img_files", optional=True),
+                PinDef("cam_params", PinType.ARRAY, "camParams", optional=True),
                 PinDef("cmat", PinType.ARRAY, "cmat", optional=True),
                 PinDef("dvec", PinType.ARRAY, "dvec", optional=True),
                 PinDef("rvec", PinType.ARRAY, "rvec", optional=True),
@@ -2933,6 +2935,7 @@ class StructuralMeshViewerNode(BaseNode):
 
     def compute(self, inputs: dict) -> dict:
         self._init_state()
+        inputs = cp.fill_inputs(inputs)        # cam_params -> cmat / dvec / rvec / tvec when not connected
 
         raw_img_files = inputs.get("img_files")
         if isinstance(raw_img_files, (list, tuple)):

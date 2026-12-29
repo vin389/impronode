@@ -3,9 +3,47 @@ import tkinter as tk
 import cv2
 import numpy as np
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
+
+def triangulate_views(cams: list, pts: np.ndarray):
+    """N-view triangulation. cams: per camera (K, D, rvec, tvec); pts (C, N, 2)
+    image points, NaN = not seen. Each point from every camera that sees it
+    (at least 2): linear triangulation (DLT, Hartley & Zisserman 2004,
+    sec. 12.2) of the undistorted normalised coordinates -- each view gives
+    x P3 - P1 = 0 and y P3 - P2 = 0 with P = [R | t]; the 3D point is the
+    smallest right singular vector. Returns xw (N, 3) (NaN when seen by fewer
+    than 2 cameras), reproj (C, N, 2) and reproj_err = reproj - pts."""
+    pts = np.asarray(pts, np.float64).reshape(len(cams), -1, 2)
+    C, N = pts.shape[:2]
+    A = np.zeros((N, 2 * C, 4))
+    seen = np.all(np.isfinite(pts), axis=2)                       # (C, N)
+    for c, (K, D, rv, tv) in enumerate(cams):
+        R, _ = cv2.Rodrigues(np.asarray(rv, np.float64).reshape(3))
+        P = np.hstack([R, np.asarray(tv, np.float64).reshape(3, 1)])
+        ok = seen[c]
+        if not ok.any():
+            continue
+        xy = cv2.undistortPointsIter(pts[c][ok].reshape(-1, 1, 2), np.asarray(K, np.float64), np.asarray(D, np.float64),
+                                     None, None, (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 50, 1e-12)).reshape(-1, 2)
+        A[ok, 2 * c] = xy[:, :1] * P[2] - P[0]
+        A[ok, 2 * c + 1] = xy[:, 1:] * P[2] - P[1]
+    _u, _s, vt = np.linalg.svd(A)
+    X = vt[:, -1, :]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xw = X[:, :3] / X[:, 3:]
+    xw[seen.sum(axis=0) < 2] = np.nan
+    reproj = np.full((C, N, 2), np.nan)
+    ok = np.all(np.isfinite(xw), axis=1)
+    for c, (K, D, rv, tv) in enumerate(cams):
+        if ok.any():
+            pr, _ = cv2.projectPoints(xw[ok], np.asarray(rv, np.float64), np.asarray(tv, np.float64),
+                                      np.asarray(K, np.float64), np.asarray(D, np.float64))
+            reproj[c, ok] = pr.reshape(-1, 2)
+    return xw, reproj, reproj - pts
+
 
 def triangulatePoints2(
         cmat1, dvec1, rvec1, tvec1, 
@@ -140,6 +178,14 @@ class StereoTriangulationNode(BaseNode):
       cmat1, dvec1, rvec1, tvec1, imgPoints1
       cmat2, dvec2, rvec2, tvec2, imgPoints2
 
+    N cameras (several): connect 'cam_params' with C rows and 'img_pts'
+    (C, N, 2) -- or (S, C, N, 2) for S photos -> xw (S, N, 3) --, NaN = not seen -- every point from all cameras that see it
+    (triangulate_views); outputs 'reproj' / 'reproj_err' (C, N, 2).
+    Two cameras the old way: cam_params rows 0 / 1 or the separate pins.
+    'gridShape' [rows, cols] (e.g. from Surface Mesh Matcher): 'xwGrid' =
+    xw as (S, rows, cols, 3) (S = 1 for one set of photos), the input of the
+    Structural Mesh Viewer.
+
     Outputs:
       xw      : (N, 3) float64 world coordinates
       reproj1 : (N, 2) float64 reprojected points on camera 1
@@ -148,7 +194,9 @@ class StereoTriangulationNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE = "stereo_triangulation"
-    DISPLAY_NAME = "Stereo Triangulation"
+    INPUT_PIN_ALIASES = {'imgPoints1': 'img_pts1', 'imgPoints2': 'img_pts2'}          # former pin names (CONVENTIONS.md)
+    DISPLAY_NAME = "Triangulation"
+    SEARCH_KEYWORDS = ("stereo", "triangulation", "multi-view", "3D points", "DLT")
     CATEGORY = "process"
     NODE_WIDTH = 250
     NODE_HEIGHT = 120
@@ -156,16 +204,19 @@ class StereoTriangulationNode(BaseNode):
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[
-                PinDef("cmat1", PinType.ARRAY, "cmat1"),
-                PinDef("dvec1", PinType.ARRAY, "dvec1"),
-                PinDef("rvec1", PinType.ARRAY, "rvec1"),
-                PinDef("tvec1", PinType.ARRAY, "tvec1"),
-                PinDef("imgPoints1", PinType.ARRAY, "imgPts1"),
-                PinDef("cmat2", PinType.ARRAY, "cmat2"),
-                PinDef("dvec2", PinType.ARRAY, "dvec2"),
-                PinDef("rvec2", PinType.ARRAY, "rvec2"),
-                PinDef("tvec2", PinType.ARRAY, "tvec2"),
-                PinDef("imgPoints2", PinType.ARRAY, "imgPts2"),
+                PinDef("cam_params", PinType.ARRAY, "camParams", optional=True),
+                PinDef("img_pts", PinType.ARRAY, "imgPts", optional=True),
+                PinDef("cmat1", PinType.ARRAY, "cmat1", optional=True),
+                PinDef("dvec1", PinType.ARRAY, "dvec1", optional=True),
+                PinDef("rvec1", PinType.ARRAY, "rvec1", optional=True),
+                PinDef("tvec1", PinType.ARRAY, "tvec1", optional=True),
+                PinDef("img_pts1", PinType.ARRAY, "imgPts1"),
+                PinDef("cmat2", PinType.ARRAY, "cmat2", optional=True),
+                PinDef("dvec2", PinType.ARRAY, "dvec2", optional=True),
+                PinDef("rvec2", PinType.ARRAY, "rvec2", optional=True),
+                PinDef("tvec2", PinType.ARRAY, "tvec2", optional=True),
+                PinDef("img_pts2", PinType.ARRAY, "imgPts2"),
+                PinDef("grid_shape", PinType.ARRAY, "gridShape", optional=True),   # [rows, cols] -> xw_grid
             ],
             outputs=[
                 PinDef("xw", PinType.ARRAY, "xw", shape=(-1, 3), dtype="float64"),
@@ -173,6 +224,9 @@ class StereoTriangulationNode(BaseNode):
                 PinDef("reproj2", PinType.ARRAY, "reproj2", shape=(-1, 2), dtype="float64"),
                 PinDef("reprojerr1", PinType.ARRAY, "err1", shape=(-1, 2), dtype="float64"),
                 PinDef("reprojerr2", PinType.ARRAY, "err2", shape=(-1, 2), dtype="float64"),
+                PinDef("reproj", PinType.ARRAY, "reproj"),           # (C, N, 2), N-camera mode
+                PinDef("reproj_err", PinType.ARRAY, "reprojErr"),    # (C, N, 2)
+                PinDef("xw_grid", PinType.ARRAY, "xwGrid"),          # (S, rows, cols, 3) with gridShape
             ],
         )
 
@@ -277,9 +331,13 @@ class StereoTriangulationNode(BaseNode):
         return np.asarray(pts, dtype=np.float64)
 
     def compute(self, inputs: dict) -> dict:
+        if inputs.get("img_pts") is not None and inputs.get("cam_params") is not None:
+            return self._compute_views(inputs)
+        # cam_params rows 0 / 1 = cameras 1 / 2 (separate pins win; CONVENTIONS.md)
+        inputs = cp.fill_inputs(cp.fill_inputs(inputs, 0, "1"), 1, "2")
         required = [
-            "cmat1", "dvec1", "rvec1", "tvec1", "imgPoints1",
-            "cmat2", "dvec2", "rvec2", "tvec2", "imgPoints2",
+            "cmat1", "dvec1", "rvec1", "tvec1", "img_pts1",
+            "cmat2", "dvec2", "rvec2", "tvec2", "img_pts2",
         ]
         missing = [k for k in required if inputs.get(k) is None]
         if missing:
@@ -292,13 +350,13 @@ class StereoTriangulationNode(BaseNode):
             dvec1 = self._coerce_dvec(inputs["dvec1"])
             rvec1, R1 = self._coerce_rvec_and_R(inputs["rvec1"])
             tvec1 = self._coerce_tvec(inputs["tvec1"])
-            pts1 = self._coerce_points2(inputs["imgPoints1"])
+            pts1 = self._coerce_points2(inputs["img_pts1"])
 
             cmat2 = self._coerce_matrix3x3(inputs["cmat2"])
             dvec2 = self._coerce_dvec(inputs["dvec2"])
             rvec2, R2 = self._coerce_rvec_and_R(inputs["rvec2"])
             tvec2 = self._coerce_tvec(inputs["tvec2"])
-            pts2 = self._coerce_points2(inputs["imgPoints2"])
+            pts2 = self._coerce_points2(inputs["img_pts2"])
 
             n = min(len(pts1), len(pts2))
             if n <= 0:
@@ -329,3 +387,51 @@ class StereoTriangulationNode(BaseNode):
             self._status_var.set(f"error: {e}")
             self.set_status("error", "#cc0000")
             return {}
+
+    def _compute_views(self, inputs: dict) -> dict:
+        """N cameras: cam_params (C rows) + img_pts (C, N, 2), NaN = not seen."""
+        try:
+            rows = cp.split(inputs["cam_params"])
+            pts = np.asarray(inputs["img_pts"], np.float64)
+            series = pts.ndim == 4                      # (S, C, N, 2): a time series of photos
+            if series and pts.shape[1] == len(rows) and pts.shape[3] == 2:
+                pts_s = pts
+                pts = pts[0]
+            if pts.ndim != 3 or pts.shape[2] != 2 or pts.shape[0] != len(rows):
+                raise ValueError(f"img_pts must be (C, N, 2) with C = {len(rows)} cameras (rows of cam_params); "
+                                 f"got {pts.shape}")
+            cams = []
+            for k, r in enumerate(rows):
+                cam = None if r is None else cp.unpack(r)
+                if cam is None or cam["rvec"] is None or cam["tvec"] is None:
+                    raise ValueError(f"camera {k + 1} has no parameters / no pose in cam_params")
+                cams.append((cam["K"], cam["D"], cam["rvec"], cam["tvec"]))
+            if series:
+                res = [triangulate_views(cams, p) for p in pts_s]
+                xw = np.array([r[0] for r in res])            # (S, N, 3)
+                reproj = np.array([r[1] for r in res])        # (S, C, N, 2)
+                err = np.array([r[2] for r in res])
+            else:
+                xw, reproj, err = triangulate_views(cams, pts)
+        except Exception as e:
+            self._status_var.set(f"error: {e}")
+            self.set_status("error", "#cc0000")
+            return {}
+        n_ok = int(np.count_nonzero(np.all(np.isfinite(xw), axis=-1)))
+        self._status_var.set(f"ok: {len(cams)} cameras, " + (f"{len(xw)} photos x " if xw.ndim == 3 else "")
+                             + f"points={xw.shape[-2]} triangulated={n_ok}")
+        self.set_status("ok", "#55aa55")
+        out = {"xw": xw, "reproj": reproj, "reproj_err": err}
+        shape = inputs.get("grid_shape")
+        if shape is not None:
+            # a regular mesh (e.g. Surface Mesh Matcher): xw (N, 3) or (S, N, 3) -> (S, rows, cols, 3),
+            # the shape the Structural Mesh Viewer takes (nt, mp, nq, 3)
+            try:
+                r, c = (int(round(float(v))) for v in np.asarray(shape, float).ravel()[:2])
+                xs = xw[None] if xw.ndim == 2 else xw
+                out["xw_grid"] = xs.reshape(xs.shape[0], r, c, 3)
+            except Exception as e:                       # noqa: BLE001
+                self._status_var.set(f"gridShape: {e}")
+        if len(cams) >= 2 and xw.ndim == 2:
+            out.update(reproj1=reproj[0], reproj2=reproj[1], reprojerr1=err[0], reprojerr2=err[1])
+        return out

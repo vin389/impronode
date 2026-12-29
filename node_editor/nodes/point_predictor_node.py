@@ -65,7 +65,7 @@ Temporal contract:
   call t≥2: full history  →  uses selected algorithm
 
 Intended use: feed xi_guess(t+1) into a FeedbackBuffer whose
-output drives the prevPts pin of an OpticalFlowLK node.  This
+output drives the prev_pts pin of an OpticalFlowLK node.  This
 gives the tracker a better starting search position, reducing
 drift for fast-moving or noisy point tracks.
 
@@ -1014,10 +1014,7 @@ class PointPredictorNode(BaseNode):
 
     def compute(self, inputs: dict) -> dict:
         # handle reset trigger
-        reset_val = inputs.get("reset")
-        if (reset_val is not None
-                and reset_val != self._last_trigger):
-            self._last_trigger = reset_val
+        if self.triggered(inputs, "reset"):     # BaseNode.triggered: one reset per event
             self._do_reset()
 
         pts = inputs.get("points")

@@ -55,7 +55,7 @@ def _node(root, nid="n2"):
 def _inputs():
     obj, imgs = _scene()
     images = [np.zeros((SIZE[1], SIZE[0], 3), np.uint8) for _ in range(2)]
-    return {"images": images, "obj_ptss": obj, "img_ptss": imgs}
+    return {"images": images, "obj_pts": obj, "img_pts": imgs}
 
 
 def _solved_node(root):

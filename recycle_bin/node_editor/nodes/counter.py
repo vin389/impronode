@@ -120,7 +120,7 @@ class CounterNode(BaseNode):
 	def compute(self, inputs: dict) -> dict:
 		self._init_state()
 
-		if self._truthy(inputs.get("trigger")):
+		if self.triggered(inputs, "trigger"):          # one count per trigger EVENT (not per recompute)
 			self._count += 1
 			self._refresh_count_text()
 			self._status_var.set("counted")

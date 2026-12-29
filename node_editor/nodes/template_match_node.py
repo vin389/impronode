@@ -62,6 +62,8 @@ class TemplateMatchNode(BaseNode):
 
 	EXECUTION_MODE = ExecutionMode.BACKGROUND
 	NODE_TYPE = "template_match"
+	INPUT_PIN_ALIASES = {'prevImg': 'prev_img', 'nextImg': 'next_img', 'prevPts': 'prev_pts', 'nextPtsInit': 'next_pts_init'}          # former pin names (CONVENTIONS.md)
+	OUTPUT_PIN_ALIASES = {'nextPts': 'next_pts'}
 	DISPLAY_NAME = "Template Match"
 	CATEGORY = "process"
 	SEARCH_KEYWORDS = ("template", "match", "matchtemplate", "dic", "pyr", "tm")
@@ -86,8 +88,8 @@ class TemplateMatchNode(BaseNode):
 		"TM_CCOEFF_NORMED": cv2.TM_CCOEFF_NORMED,
 	}
 
-	_MATCH_INPUT_PINS = ("prevImg", "nextImg", "prevPts")
-	_OPTIONAL_INPUT_PINS = ("nextPtsInit",)
+	_MATCH_INPUT_PINS = ("prev_img", "next_img", "prev_pts")
+	_OPTIONAL_INPUT_PINS = ("next_pts_init",)
 
 	HELP_TEXT = (
 		"Template Match Node\n\n"
@@ -96,14 +98,14 @@ class TemplateMatchNode(BaseNode):
 		"  Suited to large displacements and/or small templates on huge images,\n"
 		"  where an optical-flow linearisation is uncomfortable.\n\n"
 		"Input Pins:\n"
-		"- prevImg [IMAGE]: previous frame (required).\n"
-		"- nextImg [IMAGE]: current/next frame (required).\n"
-		"- prevPts [ARRAY float64 Nx2]: source points to track (required).\n"
-		"- nextPtsInit [ARRAY float64 Nx2, optional]: initial-guess locations in\n"
-		"  nextImg for each point, same role as cv2.calcOpticalFlowPyrLK's\n"
+		"- prev_img [IMAGE]: previous frame (required).\n"
+		"- next_img [IMAGE]: current/next frame (required).\n"
+		"- prev_pts [ARRAY float64 Nx2]: source points to track (required).\n"
+		"- next_pts_init [ARRAY float64 Nx2, optional]: initial-guess locations in\n"
+		"  next_img for each point, same role as cv2.calcOpticalFlowPyrLK's\n"
 		"  nextPts with OPTFLOW_USE_INITIAL_FLOW -- re-centres the coarsest\n"
 		"  pyramid level's search instead of assuming zero motion. Must match\n"
-		"  prevPts' shape; a NaN row falls back to zero motion for that point.\n"
+		"  prev_pts' shape; a NaN row falls back to zero motion for that point.\n"
 		"- trig [TRIGGER, optional]: while false, inputs are buffered\n"
 		"  without computing; on each truthy pulse OR each new value while\n"
 		"  already truthy (so an ever-incrementing counter works too), compute\n"
@@ -123,7 +125,7 @@ class TemplateMatchNode(BaseNode):
 		"- Sidelobe exclusion radius: masked radius around the main peak\n"
 		"  when measuring peak-to-sidelobe sharpness for confidence.\n\n"
 		"Output Pins:\n"
-		"- nextPts [ARRAY float64 Nx2]: tracked output points (NaN if failed).\n"
+		"- next_pts [ARRAY float64 Nx2]: tracked output points (NaN if failed).\n"
 		"- status [ARRAY uint8 N]: 1 means the peak met min_correlation, else 0.\n"
 		"- confidence [ARRAY float64 N]: match quality/sharpness score in [0, 1].\n"
 		"- ctime [ARRAY float64 Nxnum_levels]: elapsed seconds per point and level.\n"
@@ -165,14 +167,14 @@ class TemplateMatchNode(BaseNode):
 	def get_pin_schema(self) -> PinSchema:
 		return PinSchema(
 			inputs=[
-				PinDef("prevImg", PinType.IMAGE, "prev"),
-				PinDef("nextImg", PinType.IMAGE, "next"),
-				PinDef("prevPts", PinType.ARRAY, "prevPts", shape=(-1, 2), dtype="float64"),
-				PinDef("nextPtsInit", PinType.ARRAY, "nextPts (init)", shape=(-1, 2), dtype="float64", optional=True),
+				PinDef("prev_img", PinType.IMAGE, "prev"),
+				PinDef("next_img", PinType.IMAGE, "next"),
+				PinDef("prev_pts", PinType.ARRAY, "prev_pts", shape=(-1, 2), dtype="float64"),
+				PinDef("next_pts_init", PinType.ARRAY, "nextPts (init)", shape=(-1, 2), dtype="float64", optional=True),
 				PinDef("trig", PinType.TRIGGER, "trig", optional=True),
 			],
 			outputs=[
-				PinDef("nextPts", PinType.ARRAY, "nextPts", shape=(-1, 2), dtype="float64"),
+				PinDef("next_pts", PinType.ARRAY, "next_pts", shape=(-1, 2), dtype="float64"),
 				PinDef("status", PinType.ARRAY, "status", shape=(-1,), dtype="uint8"),
 				PinDef("confidence", PinType.ARRAY, "conf", shape=(-1,), dtype="float64"),
 				PinDef("ctime", PinType.ARRAY, "ctime", shape=(-1, -1), dtype="float64"),
@@ -367,7 +369,7 @@ class TemplateMatchNode(BaseNode):
 		self.set_status("waiting", "#666666")
 
 	def _sync_buffer(self, inputs: dict) -> None:
-		persistent_pins = {"prevPts", "nextPtsInit"}
+		persistent_pins = {"prev_pts", "next_pts_init"}
 		for pin_name in self._MATCH_INPUT_PINS + self._OPTIONAL_INPUT_PINS:
 			has_value = pin_name in inputs and inputs[pin_name] is not None
 			if has_value:
@@ -457,21 +459,21 @@ class TemplateMatchNode(BaseNode):
 	def _compute_match(self) -> dict[str, np.ndarray]:
 		settings = self._settings_from_inspector()
 
-		raw_prev = self._buffered_inputs.get("prevImg")
-		raw_next = self._buffered_inputs.get("nextImg")
-		raw_prev_pts = self._buffered_inputs.get("prevPts")
+		raw_prev = self._buffered_inputs.get("prev_img")
+		raw_next = self._buffered_inputs.get("next_img")
+		raw_prev_pts = self._buffered_inputs.get("prev_pts")
 
 		if raw_prev is None or raw_next is None or raw_prev_pts is None:
-			raise ValueError("prevImg, nextImg, and prevPts are required")
+			raise ValueError("prev_img, next_img and prev_pts are required")
 
-		prev_img = self._coerce_image(raw_prev, "prevImg")
-		next_img = self._coerce_image(raw_next, "nextImg")
-		prev_pts = self._coerce_points(raw_prev_pts, "prevPts")
+		prev_img = self._coerce_image(raw_prev, "prev_img")
+		next_img = self._coerce_image(raw_next, "next_img")
+		prev_pts = self._coerce_points(raw_prev_pts, "prev_pts")
 
-		raw_next_pts_init = self._buffered_inputs.get("nextPtsInit")
+		raw_next_pts_init = self._buffered_inputs.get("next_pts_init")
 		next_pts_init = None
 		if raw_next_pts_init is not None:
-			next_pts_init = self._coerce_points(raw_next_pts_init, "nextPtsInit")
+			next_pts_init = self._coerce_points(raw_next_pts_init, "next_pts_init")
 
 		ctime = np.full((len(prev_pts), settings["num_levels"]), np.nan, dtype=np.float64)
 		next_pts, status, confidence = calcTemplateMatchPyr(
@@ -491,7 +493,7 @@ class TemplateMatchNode(BaseNode):
 		)
 
 		return {
-			"nextPts": np.asarray(next_pts, dtype=np.float64).reshape(-1, 2),
+			"next_pts": np.asarray(next_pts, dtype=np.float64).reshape(-1, 2),
 			"status": np.asarray(status, dtype=np.uint8).reshape(-1),
 			"confidence": np.asarray(confidence, dtype=np.float64).reshape(-1),
 			"ctime": ctime,
@@ -502,20 +504,9 @@ class TemplateMatchNode(BaseNode):
 		self._sync_buffer(inputs)
 
 		raw_trig = inputs.get("trig")
-		is_truthy_now = raw_trig is not None and self._coerce_bool_like(raw_trig)
-		was_truthy_before = self._trig_was_truthy
-		value_changed = raw_trig is not None and raw_trig != self._last_trig_value
-
-		# See OpticalFlowNode.compute() for the full rationale behind this
-		# condition: it fires on a classic rising edge (falsy -> truthy)
-		# for boolean pulse-style triggers, AND on any value change while
-		# already truthy, for ever-incrementing counter-style triggers
-		# that never return to a falsy value.
-		if is_truthy_now and (not was_truthy_before or value_changed):
+		# One run per trigger EVENT (BaseNode.triggered, CONVENTIONS.md "Triggers").
+		if self.triggered(inputs, "trig"):
 			self._trigger_pending = True
-
-		self._trig_was_truthy = is_truthy_now
-		self._last_trig_value = raw_trig
 
 		if not self._trigger_pending:
 			self._last_warn_key = None

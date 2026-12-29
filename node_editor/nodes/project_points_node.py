@@ -5,6 +5,7 @@ from tkinter import ttk
 import numpy as np
 import cv2
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
@@ -31,7 +32,14 @@ Equivalent to:
 
 INPUT PINS
 ----------
-object_pts   ARRAY  (required)
+cam_params   ARRAY  (optional)
+    The camera (camParams, CONVENTIONS.md): image size, rvec, tvec,
+    cmat, dvec in one vector. It gives every part the separate pins
+    below do not; a connected rvec / tvec / cmat / dvec pin wins (e.g.
+    the intrinsics from cam_params, the pose of each frame from rvec /
+    tvec). Its distortion keeps every coefficient up to the last
+    non-zero one (k4 ... tau_y included).
+obj_pts      ARRAY  (required)
     3D object points.  Accepted shapes:
       (N, 3)     — N points, each [X, Y, Z]
       (N, 1, 3)  — OpenCV convention
@@ -65,7 +73,7 @@ aspect_ratio SCALAR  (optional)
 
 OUTPUT PINS
 -----------
-image_pts    ARRAY
+img_pts      ARRAY
     Projected 2D image coordinates, shape (N, 2), float64.
     Each row is [u, v] in pixel coordinates.
 
@@ -154,6 +162,8 @@ class ProjectPointsNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE      = "project_points"
+    INPUT_PIN_ALIASES = {'object_pts': 'obj_pts'}          # former pin names (CONVENTIONS.md)
+    OUTPUT_PIN_ALIASES = {'image_pts': 'img_pts'}
     DISPLAY_NAME   = "Project Points"
     CATEGORY       = "process"
     NODE_WIDTH     = 200
@@ -169,21 +179,23 @@ class ProjectPointsNode(BaseNode):
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[
-                PinDef("object_pts",   PinType.ARRAY,
+                PinDef("obj_pts",   PinType.ARRAY,
                        "objPts",  optional=False),
+                PinDef("cam_params",   PinType.ARRAY,
+                       "camParams", optional=True),
                 PinDef("rvec",         PinType.ARRAY,
-                       "rvec",    optional=False),
+                       "rvec",    optional=True),
                 PinDef("tvec",         PinType.ARRAY,
-                       "tvec",    optional=False),
+                       "tvec",    optional=True),
                 PinDef("cmat",         PinType.ARRAY,
-                       "cmat",    optional=False),
+                       "cmat",    optional=True),
                 PinDef("dvec",         PinType.ARRAY,
-                       "dvec",    optional=False),
+                       "dvec",    optional=True),
                 PinDef("aspect_ratio", PinType.SCALAR,
                        "aspect",  optional=True),
             ],
             outputs=[
-                PinDef("image_pts", PinType.ARRAY,
+                PinDef("img_pts", PinType.ARRAY,
                        "imgPts"),
                 PinDef("jacobian",  PinType.ARRAY,
                        "jacobian"),
@@ -379,9 +391,11 @@ class ProjectPointsNode(BaseNode):
 
     def compute(self,
                 inputs: dict) -> dict:
+        # cam_params gives what the separate pins do not (CONVENTIONS.md)
+        inputs = cp.fill_inputs(inputs)
         # ── gather required inputs ────────────────────────────────
         missing = []
-        for pin in ("object_pts", "rvec",
+        for pin in ("obj_pts", "rvec",
                     "tvec", "cmat", "dvec"):
             if inputs.get(pin) is None:
                 missing.append(pin)
@@ -394,7 +408,7 @@ class ProjectPointsNode(BaseNode):
 
         # ── coerce inputs ─────────────────────────────────────────
         raw_obj = np.asarray(
-            inputs["object_pts"])
+            inputs["obj_pts"])
         obj_pts = _coerce_object_points(raw_obj)
         if obj_pts is None:
             msg = (
@@ -465,7 +479,7 @@ class ProjectPointsNode(BaseNode):
         self.set_status("ok", "#3a9a3a")
 
         return {
-            "image_pts": img_pts_2d,
+            "img_pts": img_pts_2d,
             "jacobian":  jacobian,
         }
 

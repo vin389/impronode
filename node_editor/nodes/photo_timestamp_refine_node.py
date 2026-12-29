@@ -327,6 +327,8 @@ index i matches frame i of the Image Sequence node), except dt_est.
                       a missed shot makes it jump by 2 (or more)
   t_zero_abs string   absolute time of t = 0,
                       'yyyy-mm-dd hh:mm:ss.ffffff+hh:mm'
+  files      list     the photo paths, in the order of the outputs (e.g.
+                      for Common Timeline's files_k)
 
 flags -- add up these values; test one with (flags & value) != 0:
      1  has sub-seconds          128  reference point
@@ -613,6 +615,7 @@ class PhotoTimestampRefineNode(BaseNode):
                 PinDef("flags", PinType.ARRAY, "flags"),
                 PinDef("slot", PinType.ARRAY, "slot"),
                 PinDef("t_zero_abs", PinType.STRING, "t_zero_abs"),
+                PinDef("files", PinType.STRING, "files"),
             ],
         )
 
@@ -751,7 +754,7 @@ class PhotoTimestampRefineNode(BaseNode):
         self._last_outputs = {
             "t_est": r.t_est, "t_lo": r.t_lo, "t_hi": r.t_hi, "t_sigma": r.t_sigma,
             "dt_est": r.dt_est, "seg_id": r.seg_id, "flags": r.flags, "slot": r.slot,
-            "t_zero_abs": r.t_zero_abs,
+            "t_zero_abs": r.t_zero_abs, "files": list(self._file_list(self._applied)),
         }
         return dict(self._last_outputs)
 

@@ -321,6 +321,41 @@ def detect_chessboard(path: str, ncol: int, nrow: int, detect_flags: int,
             "coverage": coverage, "center_dist": center_dist, "size": (w, h)}
 
 
+SB_EXTRA_WIDTHS = (1200, 1400, 1800, 2200, 2800)
+
+
+def detect_chessboard_sb(path: str, gray: np.ndarray, widths, min_corners: int = 16, cancel=None,
+                         target: int | None = None) -> dict | None:
+    """Fallback when the exact pattern is not found: findChessboardCornersSB
+    with CALIB_CB_LARGER at each detect width (chessboard_search.find_corners_sb:
+    any part of the board, false corners removed by the saddle test), the
+    detections of all widths merged onto one lattice (merge_detections).
+    With `target` (the full board's corner count): while fewer corners are
+    merged, SB_EXTRA_WIDTHS are tried too -- each width (and each run: the
+    SB detector is not fully deterministic) can find another part of a
+    difficult board. Returns a found-result with 'rc' (lattice indices,
+    possibly fewer than the full board) and 'corners' (N, 2), or None."""
+    from node_editor import chessboard_search as cbs           # (imports this module)
+    dets, scaled, merged = [], {}, None
+    rounds = [list(widths)] + ([[w for w in SB_EXTRA_WIDTHS if w not in widths]] if target else [])
+    for todo in rounds:
+        if merged is not None and target and len(merged["rc"]) >= target:
+            break
+        for w in todo:
+            if cancel is not None and cancel.is_set():
+                return None
+            grid = cbs.find_corners_sb(gray, cbs.Setting(cbs.SB_MIN, cbs.SB_MIN, int(w), False, False, False, "sb"),
+                                       scaled)
+            if grid is not None:
+                dets.append((len(dets), grid))
+        merged = cbs.merge_detections(gray, dets) if dets else None
+    if merged is None or len(merged["rc"]) < min_corners:
+        return None
+    h, w = gray.shape[:2]
+    return {"path": path, "found": True, "method": "sb", "corners": merged["corners"], "rc": merged["rc"],
+            "support": merged["support"], **cbs.image_stats(gray, merged["corners"]), "size": (w, h)}
+
+
 def image_distance(pts_a: np.ndarray, pts_b: np.ndarray, diag: float) -> float:
     """Difference between two views of the board: mean distance between
     CORRESPONDING corners (same [r, c] after canonicalize_corners), as a
@@ -405,6 +440,9 @@ def _detect_worker(job: dict, state: dict) -> None:
             else:
                 r = detect_chessboard(paths[k], cfg["ncol"], cfg["nrow"], cfg["detect_flags"],
                                       cfg["max_width"], cfg["subpix_win"], cfg["subpix_criteria"], gray=gray)
+                if not r.get("found") and cfg.get("sb_widths") and not state["cancel"].is_set():
+                    r = detect_chessboard_sb(paths[k], gray, cfg["sb_widths"], cfg.get("sb_min_corners", 16),
+                                             cancel=state["cancel"], target=cfg["ncol"] * cfg["nrow"]) or r
             r["source_index"] = int(indices[k])
             return k, r
 

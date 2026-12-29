@@ -81,9 +81,24 @@ def test_exif_reader_reads_header_only(tmp_path):
     # a cached entry with a matching signature is reused without reading
     cache[str(path)]["subsec"] = "1234"
     assert exif_time.read_exif_times([str(path)], cache=cache)[0]["subsec"] == "1234"
-
     ex = ExifTimes.from_records([str(path), str(plain)], out)
     assert ex.ok.tolist() == [True, False] and ex.tz_min[0] == 480 and ex.file_num[0] == 1
+
+
+def test_exif_subsec_leading_spaces_are_zeros(tmp_path):
+    """GoPro writes SubSecTimeOriginal right-aligned in 4 characters: ' 820' = 0.0820 s."""
+    for raw, want in ((" 820", "0820"), ("  50", "0050"), ("7950", "7950"), ("5", "5"), ("82  ", "82")):
+        path = tmp_path / f"G{len(raw)}_{want}.JPG"
+        exif = Image.Exif()
+        ifd = exif.get_ifd(0x8769)
+        ifd[0x9003] = "2016:03:01 08:00:05"
+        ifd[0x9291] = raw
+        Image.new("RGB", (16, 16), "gray").save(path, exif=exif.tobytes())
+        assert exif_time.read_exif_time(str(path))["subsec"] == want, raw
+    assert exif_time._subsec(b" 820\x00") == "0820"
+    assert exif_time._subsec(b"   \x00") == ""
+    assert exif_time._ascii(b" 2016:03:01 \x00") == "2016:03:01"          # other tags still stripped
+
 
 
 # ══ accuracy / coverage on synthetic data ═══════════════════════════

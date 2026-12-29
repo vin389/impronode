@@ -87,7 +87,7 @@ def test_invalid_timing_buffer_is_rejected(buffer):
 def test_node_publishes_timing_output(monkeypatch):
     image, points = _inputs()
     node = TemplateMatchNode.__new__(TemplateMatchNode)
-    node._buffered_inputs = {"prevImg": image, "nextImg": image, "prevPts": points}
+    node._buffered_inputs = {"prev_img": image, "next_img": image, "prev_pts": points}
     settings = {
         "template_size": (31, 31), "search_range": (8, 8), "num_levels": 3,
         "match_method": matcher.cv2.TM_CCOEFF_NORMED, "subpixel": True,
@@ -103,7 +103,7 @@ def test_node_publishes_timing_output(monkeypatch):
     for num_levels in (3, 1):
         settings["num_levels"] = num_levels
         output = node._compute_match()
-        assert set(output) == {"nextPts", "status", "confidence", "ctime"}
+        assert set(output) == {"next_pts", "status", "confidence", "ctime"}
         assert output["ctime"].shape == (len(points), num_levels)
         assert output["ctime"].dtype == np.float64
         assert np.all(np.isfinite(output["ctime"]))

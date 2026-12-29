@@ -18,8 +18,8 @@ class ArrayFeedbackNode(BaseNode):
 
     This allows iterative pipelines like:
       init points -> Feedback.init
-      OpticalFlow.nextPts -> Feedback.current
-      Feedback.next -> OpticalFlow.nextPts
+      OpticalFlow.next_pts -> Feedback.current
+      Feedback.next -> OpticalFlow.next_pts
 
     The link into 'current' is read from the engine's cached upstream outputs,
     so it represents the previous pass instead of a same-pass dependency.
@@ -42,7 +42,7 @@ class ArrayFeedbackNode(BaseNode):
         "Pins:\n"
         "- init [ARRAY]: initial array used on the first pass after reset.\n"
         "- current [ARRAY]: delayed feedback input, usually connected from the\n"
-        "  previous node's output (for example Optical Flow nextPts).\n"
+        "  previous node's output (for example Optical Flow next_pts).\n"
         "- reset [TRIGGER]: rising edge forces the next pass to use init again.\n"
         "- next [ARRAY]: array to use on the current iteration.\n\n"
         "Notes:\n"
@@ -211,13 +211,8 @@ class ArrayFeedbackNode(BaseNode):
 
         init_arr = None if raw_init is None else self._coerce_array(raw_init, "init")
         current_arr = None if raw_current is None else self._coerce_array(raw_current, "current")
-        reset_now = False if raw_reset is None else self._coerce_bool_like(raw_reset)
-
-        if reset_now and not self._reset_latched_high:
+        if self.triggered(inputs, "reset"):                 # BaseNode.triggered: one reset per event
             self._request_reset()
-            self._reset_latched_high = True
-        elif not reset_now:
-            self._reset_latched_high = False
 
         if init_arr is not None:
             init_snapshot = np.array(init_arr, copy=True)

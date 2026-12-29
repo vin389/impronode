@@ -185,7 +185,21 @@ class ScalarOutputNode(BaseNode):
 class ScalarAccumulatorNode(BaseNode):
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE = "scalar_accumulator"
+    NODE_TYPE_ALIASES = ("counter",)           # the retired Counter node: counts trigger events
     DISPLAY_NAME = "Scalar Accumulator"
+    SEARCH_KEYWORDS = ("counter", "count", "sum", "accumulate")
+
+    @classmethod
+    def convert_legacy(cls, old_type: str, params: dict):
+        if old_type == "counter":
+            try:
+                n = int(params.get("count", 0))
+            except (TypeError, ValueError):
+                n = 0
+            return {"sum": 0.0, "count": n, "last": 0.0, "history": []}, [
+                "the Counter node is now a Scalar Accumulator: with 'value' not connected it counts the "
+                "trigger events ('count' output)."]
+        return None
     CATEGORY = "process"
     NODE_WIDTH = 190
     NODE_HEIGHT = 115
@@ -321,7 +335,7 @@ class ScalarAccumulatorNode(BaseNode):
     def compute(self, inputs: dict) -> dict:
         self._init_state()
 
-        if self._truthy(inputs.get("reset")):
+        if self.triggered(inputs, "reset"):                 # BaseNode.triggered: one reset per event
             self._clear_history()
             return {
                 "sum": self._sum,
@@ -331,9 +345,13 @@ class ScalarAccumulatorNode(BaseNode):
 
         value = inputs.get("value")
         use_trigger = "trigger" in inputs
-        should_accumulate = (value is not None) and (
-            (not use_trigger) or self._truthy(inputs.get("trigger"))
-        )
+        fired = use_trigger and self.triggered(inputs, "trigger")
+        if value is None and fired:
+            # 'value' not connected: count the trigger events (the former Counter node)
+            self._count += 1
+            self._refresh_status()
+            self.set_status("ok", "#339966")
+        should_accumulate = (value is not None) and ((not use_trigger) or fired)
 
         if should_accumulate:
             try:

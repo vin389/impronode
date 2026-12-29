@@ -124,6 +124,8 @@ class ArrayAlgebraNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE      = "array_algebra"
+    NODE_TYPE_ALIASES = ("inv", "matmul")          # the retired Matrix inv. / Matrix mult. nodes
+    OUTPUT_PIN_ALIASES = {"out": "result"}
     DISPLAY_NAME   = "Array Algebra"
     CATEGORY       = "process"
     NODE_WIDTH     = 210
@@ -629,6 +631,12 @@ class ArrayAlgebraNode(BaseNode):
             "full_matrices": bool(self._full_matrices_var.get()),
             "rcond":         self._rcond_var.get(),
         }
+
+    @classmethod
+    def convert_legacy(cls, old_type: str, params: dict):
+        if old_type in ("inv", "matmul"):
+            return {"op": _OP_KEY_TO_LABEL[old_type]}, []
+        return None
 
     def set_params(self, params: dict) -> None:
         self._init_state()

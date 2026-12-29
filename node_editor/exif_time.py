@@ -34,6 +34,17 @@ def _ascii(raw: bytes) -> str:
     return raw.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
 
 
+def _subsec(raw: bytes) -> str:
+    """SubSec* tags are the digits of a decimal fraction. Some cameras (GoPro)
+    write them right-aligned with leading spaces (" 820" = 0.0820 s): those
+    spaces are zeros, not padding to drop. Trailing spaces / NULs are dropped."""
+    s = raw.split(b"\x00", 1)[0].decode("ascii", "replace").rstrip()
+    body = s.lstrip(" ")
+    if body.isdigit():
+        return "0" * (len(s) - len(body)) + body
+    return s.strip()
+
+
 def _parse_ifd(tiff: bytes, offset: int, endian: str) -> dict[int, str | int]:
     """ASCII tags of one IFD as strings, LONG tags (pointers) as ints."""
     out: dict[int, str | int] = {}
@@ -51,7 +62,7 @@ def _parse_ifd(tiff: bytes, offset: int, endian: str) -> dict[int, str | int]:
             else:
                 (ptr,) = struct.unpack_from(endian + "I", tiff, pos + 8)
                 raw = tiff[ptr:ptr + n]
-            out[tag] = _ascii(raw)
+            out[tag] = _subsec(raw) if tag in (TAG_SUB, TAG_SUB_O, TAG_SUB_D) else _ascii(raw)
         elif typ in (4, 13) and n == 1:                # LONG / IFD pointer
             (out[tag],) = struct.unpack_from(endian + "I", tiff, pos + 8)
     return out

@@ -8,6 +8,7 @@ import hashlib
 import cv2
 import numpy as np
 
+from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
@@ -206,6 +207,12 @@ class UndistortNode(BaseNode):
 
     EXECUTION_MODE = ExecutionMode.SYNC
     NODE_TYPE      = "undistort"
+    # The retired GetOptimalNewCameraMatrix node: its outputs are this node's
+    # new_cmat_out / roi; alpha and centre principal point are settings here.
+    NODE_TYPE_ALIASES = ("get_optimal_new_camera_matrix",)
+    INPUT_PIN_ALIASES = {"cameraMatrix": "cmat", "distCoeffs": "dvec", "src": "image", "newImgSize": "new_img_size",
+                         "imageSize": None, "alpha": None, "centerPrincipalPoint": None}
+    OUTPUT_PIN_ALIASES = {"newCameraMatrix": "new_cmat_out", "validPixROI": "roi"}
     DISPLAY_NAME   = "Undistortion"
     CATEGORY       = "process"
     NODE_WIDTH     = 200
@@ -214,13 +221,22 @@ class UndistortNode(BaseNode):
     # Help text exposed to the NodeEditorApp hotkey handler.
     HELP_TEXT = _HELP_NODE
 
+    @classmethod
+    def convert_legacy(cls, old_type: str, params: dict):
+        if old_type == "get_optimal_new_camera_matrix":
+            return {}, ["it is now an Undistortion node: 'new_cmat_out' / 'roi' are the new camera matrix and the "
+                        "valid region; set alpha and 'centre principal point' in its inspector (method B)."]
+        return None
+
     def get_pin_schema(self) -> PinSchema:
         return PinSchema(
             inputs=[
+                PinDef("cam_params",  PinType.ARRAY,  "camParams",
+                       optional=True),
                 PinDef("cmat",        PinType.ARRAY,  "cmat",
-                       optional=False),
+                       optional=True),
                 PinDef("dvec",        PinType.ARRAY,  "dvec",
-                       optional=False),
+                       optional=True),
                 PinDef("image",       PinType.IMAGE,  "image",
                        optional=True),
                 PinDef("points",      PinType.ARRAY,  "points",
@@ -947,11 +963,12 @@ class UndistortNode(BaseNode):
     # ── compute ───────────────────────────────────────────────────
 
     def compute(self, inputs: dict) -> dict:
+        inputs = cp.fill_inputs(inputs)        # cam_params -> cmat / dvec when not connected
         cmat = inputs.get("cmat")
         dvec = inputs.get("dvec")
         if cmat is None or dvec is None:
             self._status_var.set(
-                "waiting for cmat and dvec")
+                "waiting for cam_params (or cmat and dvec)")
             return self._last_outputs
 
         try:

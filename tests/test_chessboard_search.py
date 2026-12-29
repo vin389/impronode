@@ -110,3 +110,66 @@ def test_false_detection_on_occluder_edge_is_rejected():
         check_mapping({"rc": cs.grid_rc(*g.shape[:2]), "corners": g.reshape(-1, 2)}, Ht)
     res = cs.merge_detections(img, dets)
     check_mapping(res, Ht)
+
+
+def render_strip_board(H, size, sq=60, margin=90, strip=0.3, frame=True):
+    """A board like a printed calibration target: 8 x 13 full squares plus a
+    THIN strip (strip x a square) of the next squares around them, so the
+    inner corners incl. the strip corners are 9 x 14; around it (frame=True)
+    a dark frame line parallel to the board edge. Board corner (i, j) (in
+    squares, 0 = the strip corner) -> pixels: H_total."""
+    nx, ny = 10, 15                                    # squares incl. the strips
+    w0, h0 = nx * sq + 2 * margin, ny * sq + 2 * margin
+    flat = np.full((h0, w0), 235, np.uint8)
+    cut = int(round((1 - strip) * sq))                 # the strip squares keep `strip` of their size
+    for j in range(ny):
+        for i in range(nx):
+            if (i + j) % 2:
+                continue
+            x0, x1 = margin + i * sq, margin + (i + 1) * sq
+            y0, y1 = margin + j * sq, margin + (j + 1) * sq
+            x0 += cut if i == 0 else 0
+            x1 -= cut if i == nx - 1 else 0
+            y0 += cut if j == 0 else 0
+            y1 -= cut if j == ny - 1 else 0
+            flat[y0:y1, x0:x1] = 25
+    if frame:                                          # frame: a dark line 0.5 square outside the strips
+        o, t = int(0.5 * sq), max(3, int(0.15 * sq))
+        cv2.rectangle(flat, (margin + cut - o, margin + cut - o), (w0 - margin - cut + o, h0 - margin - cut + o),
+                      60, t)
+    img = cv2.warpPerspective(flat, H, size, borderValue=180)
+    img = cv2.GaussianBlur(img, (3, 3), 0)
+    S = np.array([[sq, 0, margin + sq], [0, sq, margin + sq], [0, 0, 1.0]])   # (i, j) = inner corner index
+    return img, H @ S
+
+
+def test_sb_detector_finds_the_strip_corners_and_no_frame_corners():
+    # strong perspective: the far side is much shorter (kite-shaped squares)
+    src = np.float32([[0, 0], [780, 0], [780, 1080], [0, 1080]])
+    dst = np.float32([[300, 120], [1000, 260], [1000, 1180], [300, 1360]])
+    H = cv2.getPerspectiveTransform(src, dst)
+    img, Ht = render_strip_board(H, (1400, 1500))
+    from node_editor.chessboard_detect import detect_chessboard_sb
+    res = detect_chessboard_sb("x", img, [700, 1000, 0])
+    assert res is not None and res["method"] == "sb"
+    board = to_board(Ht, res["corners"].astype(np.float64))
+    ij = np.round(board)
+    assert np.abs(board - ij).max() < 0.05                  # every corner on a true board corner (no frame corner)
+    assert ij[:, 0].min() >= 0 and ij[:, 0].max() <= 8 and ij[:, 1].min() >= 0 and ij[:, 1].max() <= 13
+    assert len(res["corners"]) >= 120                      # (of 9 x 14 = 126) incl. the strip corners
+    assert {0, 8} <= set(ij[:, 0].astype(int).tolist())     # the strip columns are there
+
+
+def test_saddle_test_and_per_corner_windows():
+    H = np.eye(3)
+    img, Ht = render_strip_board(H, (900, 1300), frame=False)
+    rc = np.array([(r, c) for r in range(14) for c in range(9)])
+    true = cv2.perspectiveTransform(np.float64([[c, r] for r, c in rc]).reshape(-1, 1, 2), Ht).reshape(-1, 2)
+    true -= 0.5                                              # array edge at k = pixel centre k - 0.5
+    assert cs.saddle_ok(img, rc, true).all()
+    moved = true + np.array([0.0, 0.5 * 60])                # half a square off: not a corner
+    assert not cs.saddle_ok(img, rc, moved).any()
+    start = true + np.random.default_rng(0).normal(0, 2.0, true.shape)
+    out, ok = cs.refine_checked(img, rc, start)
+    assert ok.all() and np.abs(out - true).max() < 0.2      # edge strips: small windows keep them in place
+    assert cs.build_settings([9], [14], [800], [True], [False], [False], sb=True)[-1].method == "sb"

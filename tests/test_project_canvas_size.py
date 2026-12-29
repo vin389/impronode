@@ -185,13 +185,13 @@ def test_tracking_node_keeps_cached_prev_pts_when_not_reissued():
 
     node = TemplateMatchNode("tm", None)
     node._init_state()
-    node._buffered_inputs["prevPts"] = np.array([[10.0, 20.0], [30.0, 40.0]], dtype=np.float64)
-    node._buffered_inputs["prevImg"] = np.zeros((10, 10), dtype=np.uint8)
-    node._buffered_inputs["nextImg"] = np.zeros((10, 10), dtype=np.uint8)
+    node._buffered_inputs["prev_pts"] = np.array([[10.0, 20.0], [30.0, 40.0]], dtype=np.float64)
+    node._buffered_inputs["prev_img"] = np.zeros((10, 10), dtype=np.uint8)
+    node._buffered_inputs["next_img"] = np.zeros((10, 10), dtype=np.uint8)
 
-    node._sync_buffer({"prevImg": np.zeros((10, 10), dtype=np.uint8), "nextImg": np.zeros((10, 10), dtype=np.uint8), "trig": True})
+    node._sync_buffer({"prev_img": np.zeros((10, 10), dtype=np.uint8), "next_img": np.zeros((10, 10), dtype=np.uint8), "trig": True})
 
-    assert np.array_equal(node._buffered_inputs["prevPts"], np.array([[10.0, 20.0], [30.0, 40.0]]))
+    assert np.array_equal(node._buffered_inputs["prev_pts"], np.array([[10.0, 20.0], [30.0, 40.0]]))
 
 
 def test_image_save_index_pin_overrides_inspector_numbering(tmp_path):

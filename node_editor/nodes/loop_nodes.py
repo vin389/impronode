@@ -62,8 +62,8 @@ class BatchRunnerNode(BaseNode):
 			"current_index": 0.0,
 			"prev_index": -1.0,
 			"ref_index": 0.0,
-			"trigger": 0.0,
-			"done": 0.0,
+			"trigger": self.last_trigger("trigger"),
+			"done": self.last_trigger("done"),
 		}
 
 	def build_body(self) -> None:
@@ -217,8 +217,8 @@ class BatchRunnerNode(BaseNode):
 				"current_index": None,
 				"prev_index": None,
 				"ref_index": float(self._ref_index),
-				"trigger": 0.0,
-				"done": 1.0,
+				"trigger": self.last_trigger("trigger"),
+				"done": self.next_trigger("done"),        # event numbers (CONVENTIONS.md, "Triggers")
 			}
 			self.push_output(dict(self._last_outputs))
 			self._stop_loop("done")
@@ -231,8 +231,8 @@ class BatchRunnerNode(BaseNode):
 			"current_index": float(cur),
 			"prev_index": float(prev),
 			"ref_index": float(self._ref_index),
-			"trigger": 1.0,
-			"done": 0.0,
+			"trigger": self.next_trigger("trigger"),   # one new event per step (a fixed 1.0 fired only once)
+			"done": self.last_trigger("done"),
 		}
 		self.push_output(dict(self._last_outputs))
 

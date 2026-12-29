@@ -225,7 +225,7 @@ class TriggerNode(BaseNode):
 	def _sync_output_cache(self) -> None:
 		total = self._button_count + self._timer_count
 		self._last_outputs = {
-			"trigger": 0.0,
+			"trigger": self.last_trigger("trigger"),
 			"button_count": float(self._button_count),
 			"timer_count": float(self._timer_count),
 			"total_count": float(total),
@@ -245,23 +245,15 @@ class TriggerNode(BaseNode):
 		self._refresh_counts_text()
 
 		total = self._button_count + self._timer_count
-		pulse = {
-			"trigger": 1.0,
-			"button_count": float(self._button_count),
-			"timer_count": float(self._timer_count),
-			"total_count": float(total),
-		}
-
-		self.push_output(pulse)
-
-		# Reset trigger back to low so future graph recomputes do not replay a stale high.
+		# One push: 'trigger' carries the next EVENT NUMBER (CONVENTIONS.md,
+		# "Triggers"); consumers fire once per new value, so a later recompute
+		# that sends the same number again does not replay the event.
 		self.push_output({
-			"trigger": 0.0,
+			"trigger": self.next_trigger("trigger"),
 			"button_count": float(self._button_count),
 			"timer_count": float(self._timer_count),
 			"total_count": float(total),
 		})
-
 		self._sync_output_cache()
 
 	@staticmethod
@@ -375,16 +367,11 @@ class TriggerNode(BaseNode):
 
 	def compute(self, inputs: dict) -> dict:
 		self._init_state()
-		raw_trig = inputs.get("trig")
-		trig_high = self._truthy_trigger(raw_trig)
-		if trig_high and not self._input_latched_high:
+		if self.triggered(inputs, "trig"):
 			# Input-triggered one-shot behaves the same as pressing Trigger Once.
 			self._emit_trigger("button")
 			self._status_var.set("input trigger sent")
 			self.set_status("input", "#4f7f2a")
-			self._input_latched_high = True
-		elif not trig_high:
-			self._input_latched_high = False
 		return dict(self._last_outputs)
 
 	def get_params(self) -> dict:

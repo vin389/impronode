@@ -58,6 +58,15 @@ SUBPIX_CRITERIA = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001
 MATCH_FRACTION = 0.25          # matching tolerance = this x the smallest square (px)
 MIN_SHARED = 3                 # shared corners needed to merge a detection
 MAX_IRREGULARITY = 0.3         # see lattice_irregularity()
+_TODO = object()               # search_worker: a setting not run yet on an image
+SB_MIN = 4                     # findChessboardCornersSB: smallest board accepted (inner corners)
+SB_FLAGS = cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY | cv2.CALIB_CB_LARGER
+SUBPIX_FRACTION = 0.25         # per-corner cornerSubPix half-window = this x the local square size
+SUBPIX_EDGE_FRACTION = 0.10    # ... for corners on the edge of the lattice (thin edge strips)
+SUBPIX_RETRY_FRACTIONS = (0.18, 0.06)   # ... further tries for a corner that failed the saddle test
+SADDLE_STEPS = (0.06, 0.10, 0.14)   # saddle test: sample offsets, in local squares (edge strips ~0.3)
+SADDLE_MIN_CONTRAST = 20.0     # grey levels between the two diagonals
+SADDLE_RATIO = 2.0             # contrast >= this x the difference within a diagonal
 
 
 def parse_number_list(text: str) -> np.ndarray | None:
@@ -128,6 +137,7 @@ class Setting:
     adaptive: bool
     normalize: bool
     fast: bool
+    method: str = "classic"    # 'classic' = findChessboardCorners, 'sb' = findChessboardCornersSB (LARGER)
 
     @property
     def flags(self) -> int:
@@ -141,17 +151,24 @@ class Setting:
         return f
 
     def label(self) -> str:
+        if self.method == "sb":
+            return f"SB (any size >= {SB_MIN} x {SB_MIN}), width {self.max_width or 'full'}"
         opts = [n for n, on in (("adaptive", self.adaptive), ("normalize", self.normalize), ("fast", self.fast)) if on]
         return (f"{self.ncol} x {self.nrow}, width {self.max_width or 'full'}"
                 + (", " + " + ".join(opts) if opts else ""))
 
 
-def build_settings(ncols, nrows, widths, adaptive, normalize, fast) -> list:
+def build_settings(ncols, nrows, widths, adaptive, normalize, fast, sb: bool = False) -> list:
     """Every combination; `adaptive` / `normalize` / `fast` are lists of the
-    bools to try ([True], [False] or [False, True])."""
-    return [Setting(int(c), int(r), int(w), bool(a), bool(n), bool(f))
-            for c in ncols for r in nrows for w in widths
-            for a in adaptive for n in normalize for f in fast]
+    bools to try ([True], [False] or [False, True]). sb: also one
+    findChessboardCornersSB setting per width (it finds a board of any size,
+    so the column / row numbers and the flags do not apply to it)."""
+    out = [Setting(int(c), int(r), int(w), bool(a), bool(n), bool(f))
+           for c in ncols for r in nrows for w in widths
+           for a in adaptive for n in normalize for f in fast]
+    if sb:
+        out += [Setting(SB_MIN, SB_MIN, int(w), False, False, False, "sb") for w in widths]
+    return out
 
 
 # ── one detection ──────────────────────────────────────────────────────────
@@ -162,7 +179,11 @@ def _effective_width(max_width: int, w: int) -> int:
 
 def find_corners(gray: np.ndarray, setting: Setting, scaled: dict | None = None):
     """(nrow, ncol, 2) sub-pixel corners (canonical order, full-resolution
-    pixels) or None. `scaled` caches the shrunk images per width."""
+    pixels) or None. `scaled` caches the shrunk images per width. An 'sb'
+    setting may return a grid with NaN for corners that failed the saddle
+    test (see find_corners_sb)."""
+    if setting.method == "sb":
+        return find_corners_sb(gray, setting, scaled)
     h, w = gray.shape[:2]
     eff = _effective_width(setting.max_width, w)
     if eff:
@@ -196,9 +217,198 @@ def find_corners(gray: np.ndarray, setting: Setting, scaled: dict | None = None)
     return grid.astype(np.float64)
 
 
+def _scaled_image(gray: np.ndarray, max_width: int, scaled: dict | None):
+    h, w = gray.shape[:2]
+    eff = _effective_width(max_width, w)
+    if not eff:
+        return gray, 1.0
+    if scaled is not None and eff in scaled:
+        return scaled[eff]
+    scale = eff / float(w)
+    img = cv2.resize(gray, (eff, max(1, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
+    if scaled is not None:
+        scaled[eff] = (img, scale)
+    return img, scale
+
+
+def find_corners_sb(gray: np.ndarray, setting: Setting, scaled: dict | None = None):
+    """cv2.findChessboardCornersSB (Duda & Frese 2018: a localized Radon
+    transform, robust to blur, noise and strong perspective) with
+    CALIB_CB_LARGER: the largest board of at least SB_MIN x SB_MIN inner
+    corners, whatever part of the board is in the image. It may add a false
+    row / column along a straight edge next to the board (e.g. a frame), so
+    every corner is refined (refine_corners) and checked (saddle_ok); edge
+    rows / columns that are mostly bad are removed, other bad corners become
+    NaN. Returns the (nrow, ncol, 2) grid or None."""
+    img, scale = _scaled_image(gray, setting.max_width, scaled)
+    try:
+        found, corners, meta = cv2.findChessboardCornersSBWithMeta(img, (SB_MIN, SB_MIN), flags=SB_FLAGS)
+    except cv2.error:
+        return None
+    if not found or corners is None or meta is None:
+        return None
+    nr, nc = meta.shape[:2]
+    if len(corners) != nr * nc:
+        return None
+    grid = canonicalize_corners(corners.reshape(nr, nc, 2).astype(np.float64) / scale)
+    rc = grid_rc(nr, nc)
+    uv, ok = refine_checked(gray, rc, grid.reshape(-1, 2))
+    if uv is None:
+        return None
+    grid = uv.reshape(nr, nc, 2)
+    ok = ok.reshape(nr, nc)
+    grid, ok = trim_bad_edges(grid, ok)
+    if grid is None or min(grid.shape[:2]) < 2 or ok.sum() < SB_MIN * SB_MIN:
+        return None
+    grid = grid.copy()
+    grid[~ok] = np.nan
+    if lattice_irregularity(grid) > MAX_IRREGULARITY:
+        return None
+    return grid
+
+
+def trim_bad_edges(grid: np.ndarray, ok: np.ndarray):
+    """Remove the first / last row / column while at least half of its
+    corners failed the saddle test (a false line along an edge next to the
+    board). Returns (grid, ok) or (None, None) when nothing is left."""
+    while grid.shape[0] >= 2 and grid.shape[1] >= 2:
+        cands = [(1.0 - ok[0].mean(), "top"), (1.0 - ok[-1].mean(), "bottom"),
+                 (1.0 - ok[:, 0].mean(), "left"), (1.0 - ok[:, -1].mean(), "right")]
+        bad, side = max(cands)
+        if bad < 0.5:
+            return grid, ok
+        sl = {"top": (slice(1, None), slice(None)), "bottom": (slice(None, -1), slice(None)),
+              "left": (slice(None), slice(1, None)), "right": (slice(None), slice(None, -1))}[side]
+        grid, ok = grid[sl], ok[sl]
+    return None, None
+
+
+def _local_axes(rc: np.ndarray, uv: np.ndarray):
+    """Per corner the image vectors of one lattice step along c and along r
+    (central differences, one-sided at the edges; NaN without a neighbour)."""
+    idx = {(int(r), int(c)): i for i, (r, c) in enumerate(rc.tolist())}
+    n = len(rc)
+    ec, er = np.full((n, 2), np.nan), np.full((n, 2), np.nan)
+    for i, (r, c) in enumerate(rc.tolist()):
+        for out, (dr, dc) in ((ec, (0, 1)), (er, (1, 0))):
+            a, b = idx.get((r + dr, c + dc)), idx.get((r - dr, c - dc))
+            if a is not None and b is not None:
+                out[i] = 0.5 * (uv[a] - uv[b])
+            elif a is not None:
+                out[i] = uv[a] - uv[i]
+            elif b is not None:
+                out[i] = uv[i] - uv[b]
+    return ec, er
+
+
+def local_square_size(rc: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """Per corner the shorter of its two lattice steps (px); NaN when it has
+    no neighbour."""
+    ec, er = _local_axes(rc, uv)
+    return np.fmin(np.linalg.norm(ec, axis=1), np.linalg.norm(er, axis=1))
+
+
+def _neighbour_count(rc: np.ndarray) -> np.ndarray:
+    keys = {(int(r), int(c)) for r, c in rc.tolist()}
+    return np.array([sum((r + dr, c + dc) in keys for dr, dc in ((0, 1), (0, -1), (1, 0), (-1, 0)))
+                     for r, c in rc.tolist()], dtype=int)
+
+
+def refine_corners(gray: np.ndarray, rc: np.ndarray, uv: np.ndarray, frac: float = SUBPIX_FRACTION,
+                   edge_frac: float = SUBPIX_EDGE_FRACTION):
+    """cornerSubPix with a window per corner: frac x its local square size
+    (clamped to 3 .. 60 px), so a strongly foreshortened (kite-shaped)
+    square, or a target printed inside a square, does not reach into the
+    window of a corner. Corners on the edge of the lattice (fewer than 4
+    neighbours) use edge_frac: the outer squares of a board are often thin
+    strips, and a larger window would see the ends of the strips and pull
+    the corner away. Corners without a neighbour use the median size."""
+    uv = np.asarray(uv, np.float64).reshape(-1, 2)
+    fin = np.all(np.isfinite(uv), axis=1)
+    size = local_square_size(rc, np.where(fin[:, None], uv, np.nan))
+    med = float(np.nanmedian(size)) if np.any(np.isfinite(size)) else 20.0
+    size = np.where(np.isfinite(size), size, med)
+    f = np.where(_neighbour_count(rc) < 4, edge_frac, frac)
+    wins = np.clip(np.round(f * size), 3, 60).astype(int)
+    out = uv.copy()
+    try:
+        for w in np.unique(wins[fin]):
+            sel = fin & (wins == w)
+            pts = uv[sel].astype(np.float32).reshape(-1, 1, 2)
+            out[sel] = cv2.cornerSubPix(gray, pts, (int(w), int(w)), (-1, -1), SUBPIX_CRITERIA).reshape(-1, 2)
+    except cv2.error:
+        return None
+    return out
+
+
+def refine_checked(gray: np.ndarray, rc: np.ndarray, uv: np.ndarray):
+    """refine_corners, then the saddle test (saddle_ok). A corner that fails
+    is refined again from its start with each window of
+    SUBPIX_RETRY_FRACTIONS (a medium one -- the start may be too far off for
+    the small edge window -- then a small one); if it still fails, its start
+    position is kept when THAT passes. Returns (refined (n, 2), ok (n,)) or
+    (None, None)."""
+    uv = np.asarray(uv, np.float64).reshape(-1, 2)
+    out = refine_corners(gray, rc, uv)
+    if out is None:
+        return None, None
+    ok = saddle_ok(gray, rc, out)
+    tries = [refine_corners(gray, rc, uv, f, f) for f in SUBPIX_RETRY_FRACTIONS] + [uv]
+    for alt in tries:
+        if ok.all():
+            break
+        if alt is None:
+            continue
+        trial = np.where(ok[:, None], out, alt)
+        take = ~ok & saddle_ok(gray, rc, trial)
+        out[take], ok[take] = alt[take], True
+    return out, ok
+
+
+def saddle_measures(gray: np.ndarray, rc: np.ndarray, uv: np.ndarray):
+    """(contrast, inconsistency) per corner. Around a chessboard corner the
+    four quadrants (along the local lattice directions) alternate dark /
+    bright: the two quadrants of one diagonal match, the other diagonal is
+    the opposite. Each quadrant is the mean grey level at 9 points, offsets
+    SADDLE_STEPS (in local squares) along both lattice directions -- close to
+    the corner, so a target printed in the middle of a square, or a thin edge
+    square, does not matter. contrast = |mean(diagonal A) - mean(diagonal
+    B)|, inconsistency = the larger difference within a diagonal. NaN for a
+    corner without neighbours in both directions."""
+    ec, er = _local_axes(rc, uv)
+    st = np.array(SADDLE_STEPS)
+    a, b = np.meshgrid(st, st)
+    a, b = a.ravel(), b.ravel()                                     # 9 offsets
+    signs = ((1, 1), (-1, -1), (1, -1), (-1, 1))                     # diagonal A: 0, 1; B: 2, 3
+    pts = np.stack([uv[:, None, :] + (s1 * a)[None, :, None] * ec[:, None, :] + (s2 * b)[None, :, None] * er[:, None, :]
+                    for s1, s2 in signs], axis=1)                    # (n, 4, 9, 2)
+    n = len(uv)
+    flat = pts.reshape(-1, 2).astype(np.float32)
+    good = np.all(np.isfinite(flat), axis=1)
+    flat[~good] = -10.0
+    vals = cv2.remap(gray, flat[:, 0].reshape(1, -1), flat[:, 1].reshape(1, -1), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float64).reshape(-1)
+    vals[~good] = np.nan
+    q = vals.reshape(n, 4, 9).mean(axis=2)
+    contrast = np.abs(q[:, :2].mean(axis=1) - q[:, 2:].mean(axis=1))
+    incons = np.maximum(np.abs(q[:, 0] - q[:, 1]), np.abs(q[:, 2] - q[:, 3]))
+    return contrast, incons
+
+
+def saddle_ok(gray: np.ndarray, rc: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """True for corners that look like a chessboard corner (saddle_measures):
+    contrast >= SADDLE_MIN_CONTRAST and >= SADDLE_RATIO x inconsistency.
+    Corners that cannot be tested (no neighbours) count as ok."""
+    contrast, incons = saddle_measures(gray, rc, uv)
+    with np.errstate(invalid="ignore"):
+        ok = (contrast >= SADDLE_MIN_CONTRAST) & (contrast >= SADDLE_RATIO * incons)
+    return ok | ~np.isfinite(contrast)
+
+
 def _square_steps(grid: np.ndarray) -> np.ndarray:
-    return np.concatenate([np.linalg.norm(np.diff(grid, axis=1), axis=2).ravel(),
-                           np.linalg.norm(np.diff(grid, axis=0), axis=2).ravel()])
+    steps = np.concatenate([np.linalg.norm(np.diff(grid, axis=1), axis=2).ravel(),
+                            np.linalg.norm(np.diff(grid, axis=0), axis=2).ravel()])
+    return steps[np.isfinite(steps)]
 
 
 def lattice_irregularity(grid: np.ndarray) -> float:
@@ -212,7 +422,10 @@ def lattice_irregularity(grid: np.ndarray) -> float:
             continue
         d2 = np.linalg.norm(g[:, 2:] - 2 * g[:, 1:-1] + g[:, :-2], axis=2)
         local = 0.5 * (np.linalg.norm(g[:, 2:] - g[:, 1:-1], axis=2) + np.linalg.norm(g[:, 1:-1] - g[:, :-2], axis=2))
-        worst = max(worst, float(np.max(d2 / np.maximum(local, 1e-9))))
+        r = d2 / np.maximum(local, 1e-9)
+        r = r[np.isfinite(r)]                     # NaN = a corner left out (saddle test)
+        if r.size:
+            worst = max(worst, float(np.max(r)))
     return worst
 
 
@@ -302,11 +515,12 @@ class ImageMerger:
 
     def add(self, grid: np.ndarray, setting: int) -> str:
         nrow, ncol = grid.shape[:2]
-        rc = grid_rc(nrow, ncol)
-        uv = grid.reshape(-1, 2)
+        fin = np.all(np.isfinite(grid.reshape(-1, 2)), axis=1)        # NaN = corner left out
+        rc = grid_rc(nrow, ncol)[fin]
+        uv = grid.reshape(-1, 2)[fin]
         steps = _square_steps(grid)
         tol = MATCH_FRACTION * float(np.percentile(steps, 5)) if steps.size else 1.0
-        win = auto_subpix_window(grid)
+        win = int(min(60, max(5, round(0.35 * float(np.median(steps)))))) if steps.size else 5
         for lat in sorted(self.lattices, key=lambda x: -x.size()):
             status, mapped = lat.register(rc, uv, tol)
             if status == "ok":
@@ -329,7 +543,7 @@ class ImageMerger:
 
 
 def _merge_order(detections: list) -> list:
-    return sorted(detections, key=lambda d: (-d[1].shape[0] * d[1].shape[1], d[0]))
+    return sorted(detections, key=lambda d: (-int(np.isfinite(d[1][..., 0]).sum()), d[0]))
 
 
 def merge_detections(gray: np.ndarray, detections: list) -> dict | None:
@@ -342,13 +556,15 @@ def merge_detections(gray: np.ndarray, detections: list) -> dict | None:
     lat = merger.best()
     if lat is None:
         return None
+    gray = _gray_u8(gray)
     keys = list(lat.obs.keys())
     obs = [lat.obs[k] for k in keys]
-    start = np.array([np.median([(u, v) for u, v, _s in o], axis=0) for o in obs], dtype=np.float32)
-    win = int(min(lat.wins))
-    refined = cv2.cornerSubPix(gray, start.reshape(-1, 1, 2).copy(), (win, win), (-1, -1),
-                               SUBPIX_CRITERIA).reshape(-1, 2).astype(np.float64)
-    keep = np.linalg.norm(refined - start, axis=1) < lat.tol
+    start = np.array([np.median([(u, v) for u, v, _s in o], axis=0) for o in obs], dtype=np.float64)
+    keys_a = np.array(keys, dtype=np.int64).reshape(-1, 2)
+    refined, ok = refine_checked(gray, keys_a, start)    # a window per corner; saddle test
+    if refined is None:
+        return None
+    keep = (np.linalg.norm(refined - start, axis=1) < lat.tol) & ok
     # Two lattice corners refined onto the same image spot: contradictory, drop both.
     d = np.linalg.norm(refined[:, None] - refined[None], axis=2) + np.eye(len(refined)) * 1e9
     keep &= ~(d < 0.5 * lat.tol).any(axis=1)
@@ -365,6 +581,15 @@ def merge_detections(gray: np.ndarray, detections: list) -> dict | None:
             "support": support[order], "spread": spread[order].astype(np.float32),
             "n_lattices": len(merger.lattices), "rejected": merger.rejected,
             "settings_merged": sorted(set(lat.settings))}
+
+
+def _gray_u8(gray: np.ndarray) -> np.ndarray:
+    g = np.asarray(gray)
+    if g.ndim == 3:
+        g = cv2.cvtColor(g[:, :, :3], cv2.COLOR_RGB2GRAY)
+    if g.dtype != np.uint8:
+        g = cv2.normalize(g.astype(np.float64), None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    return g
 
 
 def image_stats(gray: np.ndarray, corners: np.ndarray) -> dict:
@@ -428,7 +653,7 @@ def search_worker(paths: list, settings: list, threads: int, state: dict) -> Non
             else:
                 res = {"path": paths[i], "found": True, **merged, **image_stats(gray, merged["corners"])}
             res["n_det"] = len(c["dets"])
-            res["best_single"] = max((g.shape[0] * g.shape[1] for _k, g in c["dets"]), default=0)
+            res["best_single"] = max((int(np.isfinite(g[..., 0]).sum()) for _k, g in c["dets"]), default=0)
         res["source_index"] = i
         res["partial"] = partial
         with lock:
@@ -452,10 +677,10 @@ def search_worker(paths: list, settings: list, threads: int, state: dict) -> Non
         grid = None
         if c["gray"] is not None:
             s = settings[k]
-            key = (s.ncol, s.nrow, _effective_width(s.max_width, c["gray"].shape[1]), s.flags)
+            key = (s.ncol, s.nrow, _effective_width(s.max_width, c["gray"].shape[1]), s.flags, s.method)
             with c["lock"]:
-                cached = c["seen"].get(key, "todo")
-            if cached == "todo":
+                cached = c["seen"].get(key, _TODO)
+            if cached is _TODO:
                 with c["lock"]:
                     scaled = c["scaled"]
                 grid = find_corners(c["gray"], s, scaled)
@@ -477,7 +702,7 @@ def search_worker(paths: list, settings: list, threads: int, state: dict) -> Non
             state["live"][i] = live
             if grid is not None:
                 state["setting_hits"][k][0] += 1
-                state["setting_hits"][k][1] += grid.shape[0] * grid.shape[1]
+                state["setting_hits"][k][1] += int(np.isfinite(grid[..., 0]).sum())
         if last:
             finish(i, partial=False)
 
