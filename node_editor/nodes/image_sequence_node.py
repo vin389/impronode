@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from node_editor import project_paths
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
@@ -2694,6 +2695,10 @@ Ctrl+H shows this help.
         # a sequence has thousands of files in a few folders, and calling
         # os.path.relpath per file cost ~2 s per project load/save.
         folder, name = os.path.split(str(path))
+        if project_paths.holds(str(path), str(base)):
+            # The project folder or a parent: '.', '..' -- not by name, which
+            # may change when the folder is moved.
+            return os.path.relpath(str(path), str(base))
         cache = self.__dict__.setdefault("_relpath_cache", {})
         key = (folder, str(base))
         rel_folder = cache.get(key)

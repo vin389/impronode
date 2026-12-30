@@ -1,4 +1,5 @@
 # node_editor_app.py
+import os
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
@@ -14,6 +15,8 @@ from node_editor.pin_types        import PinType, pins_compatible
 from node_editor.execution        import ExecutionMode
 from node_editor.data_flow_engine import DataFlowEngine
 from node_editor.project_io       import load_project, save_project, ProjectFormatError
+from node_editor                  import project_paths
+from node_editor.missing_paths_ui import MissingPathsDialog
 from node_editor.project_context  import set_project_file_path, get_project_directory
 from node_editor                  import project_data
 from node_editor.recent_projects  import RecentProjects
@@ -198,6 +201,8 @@ class NodeEditorApp:
         self._recent_menu = tk.Menu(file_menu, tearoff=0)
         file_menu.add_cascade(label="Recent Projects", underline=0, menu=self._recent_menu)
         self._refresh_recent_menu()
+        file_menu.add_separator()
+        file_menu.add_command(label="Find Missing Files...", underline=0, command=self._find_missing_files)
         # Tk menu mnemonics use an underlined character rather than a literal
         # ampersand.  This is the native equivalent of "&File" and lets
         # Alt+F open the menu on platforms with a standard menu bar.
@@ -2511,6 +2516,35 @@ class NodeEditorApp:
         }
         return nodes, links, meta
 
+    # ── file paths of all nodes (missing_paths_ui.py) ─────────────
+
+    def graph_snapshot(self) -> tuple[list[dict], list[dict], dict[str, str]]:
+        """(nodes, links, data) of the open graph, as for saving it."""
+        project_data.begin_save()
+        try:
+            nodes, links, _meta = self._serialize_graph()
+        finally:
+            data = project_data.end_save()
+        return nodes, links, data
+
+    def replace_graph(self, nodes: list[dict], links: list[dict], data: dict[str, str]) -> list[str]:
+        """Set up the open project again from a (changed) snapshot; the
+        project then counts as modified."""
+        converted = getattr(self, "_project_converted", False)
+        self._suspend_dirty = True
+        project_data.begin_load(data)
+        try:
+            issues = self._load_graph(nodes, links)
+            self._project_converted = converted     # the file on disk still has the old format
+        finally:
+            project_data.end_load()
+            self._suspend_dirty = False
+        self._mark_dirty()
+        return issues
+
+    def _find_missing_files(self) -> None:
+        MissingPathsDialog(self)
+
     def _on_project_node_computed(self, node: BaseNode,
                                   elapsed: float) -> None:
         if getattr(self, "_project_progress_start", None) is None:
@@ -2911,6 +2945,10 @@ class NodeEditorApp:
                 if canvas_size_issue:
                     issues.append(canvas_size_issue)
                 issues.extend(list(meta.get("load_issues", [])) if isinstance(meta, dict) else [])
+                missing = project_paths.missing_summary(nodes, os.path.dirname(selected_path))
+                if missing:
+                    issues.append(missing)
+                self._timing_mark("looking for missing files")
                 if issues:
                     self._show_load_report(issues)
                     self._timing_mark("Load Report window open (until you closed it)")
@@ -2948,6 +2986,9 @@ class NodeEditorApp:
             size = sum(len(v) for v in data.values())
             self._timing_mark(f"collecting the settings of {len(nodes)} nodes (arrays encoded)"
                               + (f", {len(data)} data item(s) {size / 1e6:.1f} MB" if data else ""))
+            kept = project_paths.other_drive_summary(nodes, os.path.dirname(self._project_path))
+            if kept:
+                self._append_project_progress(kept)
             backup = self._backup_before_conversion(self._project_path)
             save_project(self._project_path, nodes, links, meta, data=data)
             if backup:

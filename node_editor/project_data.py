@@ -22,6 +22,10 @@ put_arrays / get_arrays do the same for a dict of arrays (one entry).
 The value stored in params is a small reference {"$data": key, ...}; the
 text itself goes to the Data sheet. Encoded text is cached per key, so an
 array that did not change since the last save is not encoded again.
+
+String arrays that hold file paths are stored relative to the project
+folder, like the paths in the params (project_paths.py); the reference
+lists them under "rel", and get_*() returns absolute paths.
 """
 
 from __future__ import annotations
@@ -32,6 +36,9 @@ import io
 import zlib
 
 import numpy as np
+
+from node_editor import project_paths
+from node_editor.project_context import get_project_directory
 
 _REF = "$data"
 _FORMAT = "npz-b64-2"            # text: "z" + base64(zlib(npz)) or "r" + base64(npz)
@@ -103,6 +110,28 @@ def decode_arrays(text: str) -> dict:
         return {k: z[k] for k in z.files}
 
 
+def string_arrays(text: str | None) -> dict:
+    """Only the string arrays of an encoded text, as stored (e.g. to look for
+    file paths); the numbers -- often many MB -- are not read."""
+    if not text:
+        return {}
+    try:
+        raw = (base64.b64decode(text[1:]) if text[:1] == "r" else
+               zlib.decompress(base64.b64decode(text[1:] if text[:1] == "z" else text)))
+        out = {}
+        with np.load(io.BytesIO(raw), allow_pickle=False) as z:
+            for k in z.files:
+                with z.zip.open(k + ".npy") as f:
+                    major, _minor = np.lib.format.read_magic(f)
+                    read = np.lib.format.read_array_header_1_0 if major == 1 else np.lib.format.read_array_header_2_0
+                    dtype = read(f)[2]
+                if dtype.kind == "U":
+                    out[k] = z[k]
+        return out
+    except Exception:
+        return {}
+
+
 def put_arrays(owner, name: str, arrays: dict) -> dict:
     """Store a dict of arrays with the project; returns the reference to
     keep in the node's params."""
@@ -110,6 +139,13 @@ def put_arrays(owner, name: str, arrays: dict) -> dict:
     arrays = {str(k): np.asarray(v) for k, v in arrays.items()}
     if any(a.dtype == object for a in arrays.values()):
         raise TypeError(f"{key}: object arrays cannot be stored in the project")
+    base, rel = get_project_directory(), []
+    if base is not None:
+        for k, a in arrays.items():
+            new = project_paths.relativize_array(a, str(base))
+            if new is not None:
+                arrays[k] = new
+                rel.append(k)
     digest = _digest(arrays)
     cached = _cache.get(key)
     if cached is not None and cached[0] == digest:
@@ -118,7 +154,10 @@ def put_arrays(owner, name: str, arrays: dict) -> dict:
         text = encode_arrays(arrays)
         _cache[key] = (digest, text)
     _saving[key] = text
-    return {_REF: key, "format": _FORMAT, "names": sorted(arrays)}
+    ref = {_REF: key, "format": _FORMAT, "names": sorted(arrays)}
+    if rel:
+        ref["rel"] = sorted(rel)
+    return ref
 
 
 def put_array(owner, name: str, arr) -> dict:
@@ -147,6 +186,10 @@ def get_arrays(ref) -> dict | None:
     except Exception:
         return None
     _cache[key] = (_digest(out), text)
+    base = get_project_directory()
+    for k in ref.get("rel") or ():
+        if k in out and base is not None:
+            out[k] = project_paths.resolve_array(out[k], str(base))
     return out
 
 

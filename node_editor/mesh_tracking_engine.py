@@ -78,6 +78,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 from calcTemplateMatchPyr_codex import calcTemplateMatchPyr       # noqa: E402
+from node_editor import project_paths                           # noqa: E402
 
 MODELS = ("none", "dR", "dR+s")
 MATCHING = ("template", "affine", "quadratic")
@@ -671,6 +672,24 @@ def consistency_change(cams3: list, pts: np.ndarray, e0: np.ndarray) -> np.ndarr
 
 # ══ track-set files ══════════════════════════════════════════════════════════
 
+PATHS_RELATIVE = "paths_relative"         # in the .npz: photo paths are relative to its folder
+
+
+def _paths_to_file(arr: dict, folder: str) -> None:
+    """Make the photo paths of the arrays relative to the folder of the
+    .npz, so results and photos can be moved together (a photo on another
+    drive keeps its absolute path)."""
+    changed = False
+    for k in [k for k in arr if re.fullmatch(r"c\d+_(files|ref_file)", k)]:
+        old = [str(f) for f in np.ravel(arr[k])]
+        new = [(project_paths.to_relative(f, folder) or f) if project_paths.is_absolute(f) else f for f in old]
+        if new != old:
+            arr[k] = np.array(new, dtype=str).reshape(np.shape(arr[k]))
+            changed = True
+    if changed:
+        arr[PATHS_RELATIVE] = np.array(True)
+
+
 def save_trackset(path: str, ts: dict) -> None:
     arr = {"names": np.array(ts.get("names", []), dtype=str),
            "set_sizes": np.asarray(ts.get("set_sizes", []), int),
@@ -690,6 +709,7 @@ def save_trackset(path: str, ts: dict) -> None:
             arr[f"c{c}_motion"] = np.asarray(m, float)
     for k, v in (ts.get("extra") or {}).items():
         arr[f"x_{k}"] = np.asarray(v)
+    _paths_to_file(arr, os.path.dirname(os.path.abspath(path)))
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".part"
     with open(tmp, "wb") as fh:
@@ -699,6 +719,11 @@ def save_trackset(path: str, ts: dict) -> None:
 
 def load_trackset(path: str) -> dict:
     z = np.load(path, allow_pickle=False)
+    folder = os.path.dirname(os.path.abspath(path)) if PATHS_RELATIVE in z else None
+
+    def full(f) -> str:
+        return project_paths.to_absolute(str(f), folder) if folder and str(f) else str(f)
+
     names = [str(n) for n in z["names"]]
     ts = {"names": names, "set_sizes": [int(v) for v in z["set_sizes"]],
           "grid_shapes": [None if g[0] < 0 else [int(g[0]), int(g[1])] for g in z["grid_shapes"]],
@@ -710,8 +735,8 @@ def load_trackset(path: str) -> dict:
             ts["motion"].append(None)
             continue
         ts["cams"].append({"pts": z[f"c{c}_pts"], "cc": z[f"c{c}_cc"], "status": z[f"c{c}_status"],
-                           "frames": z[f"c{c}_frames"], "files": [str(f) for f in z[f"c{c}_files"]],
-                           "ref_file": str(z[f"c{c}_ref_file"]), "done": int(z[f"c{c}_done"])})
+                           "frames": z[f"c{c}_frames"], "files": [full(f) for f in z[f"c{c}_files"]],
+                           "ref_file": full(z[f"c{c}_ref_file"]), "done": int(z[f"c{c}_done"])})
         ts["motion"].append(z[f"c{c}_motion"] if f"c{c}_motion" in z else None)
     for k in z.files:
         if k.startswith("x_"):

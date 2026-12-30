@@ -127,6 +127,23 @@ def test_trackset_roundtrip(tmp_path):
     assert list(a) == [0, 1, 2, 3] and list(b) == [4, 5]
 
 
+def test_trackset_photo_paths_move_with_the_folder(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    photos = [str(old / "photos" / f"{k}.jpg") for k in range(3)]
+    ts = {"names": ["a"], "set_sizes": [1], "grid_shapes": [None], "p0": np.zeros((1, 1, 2)),
+          "cams": [{"pts": np.ones((3, 1, 2)), "cc": np.ones((3, 1)), "status": np.ones((3, 1), np.int8),
+                    "frames": np.arange(3), "files": photos, "ref_file": photos[0]}]}
+    p = old / "results" / "t__tracks.npz"
+    mt.save_trackset(str(p), ts)
+    with np.load(p) as z:
+        assert str(z["c0_files"][1]) == os.path.join("..", "photos", "1.jpg")
+    assert ts["cams"][0]["files"] == photos                        # the track set in memory is unchanged
+    assert mt.load_trackset(str(p))["cams"][0]["files"] == photos
+    shutil.move(str(old), str(new))
+    cam = mt.load_trackset(str(new / "results" / "t__tracks.npz"))["cams"][0]
+    assert cam["files"][2] == str(new / "photos" / "2.jpg") and cam["ref_file"] == str(new / "photos" / "0.jpg")
+
+
 # ── nodes (headless) ─────────────────────────────────────────────────────────
 import gc
 import shutil

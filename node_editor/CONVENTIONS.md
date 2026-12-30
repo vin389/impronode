@@ -134,3 +134,29 @@ reworked.
   with one camera does the same).
 * `tests/test_samples_load.py` opens every project in `samples/`: none may
   lose a node or a link.
+
+## 7. File paths
+
+* In the project file every path is RELATIVE to the folder of the .xlsx, so
+  the project and its data can be moved together. Only a path on another
+  drive stays absolute. Module: `node_editor/project_paths.py`.
+* `project_io.save_project` / `load_project` do this for all nodes: a node
+  may keep absolute paths in its params and gets absolute paths back. The
+  converted strings are listed in the params under `$relative_paths` (added
+  on save, removed on load). String arrays stored with
+  `project_data.put_array(s)` are treated the same way.
+* Whole strings (or whole lines of a text) are recognized as paths, not a
+  path inside a sentence and not a dict key: keep paths in values of
+  their own.
+* A node that stores a relative path itself resolves it against
+  `project_context.get_project_directory()`, never the working directory.
+* Name such params `file`, `files`, `folder`, `path`, `photos`, `..._csv` ...
+  so that File > Find Missing Files... recognizes relative paths too.
+  Files a node writes: `result_file`, `fixed_file`, `save_path` (they are not
+  reported while only the file, not its folder, is missing).
+* Result files follow the same rule, relative to the folder of the result
+  file: track sets (`mesh_tracking_engine.save_trackset` / `load_trackset`).
+  Read them with `load_trackset`, which returns absolute paths.
+* File > Find Missing Files... (`missing_paths_ui.py`) lists the paths of all
+  nodes that do not exist and replaces a folder in all of them after a check.
+* Test: `tests/test_project_paths.py`.

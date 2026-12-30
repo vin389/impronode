@@ -7,6 +7,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from node_editor import project_paths
+
 try:
     from openpyxl import Workbook, load_workbook
     from openpyxl.writer.excel import ExcelWriter
@@ -250,8 +252,13 @@ def save_project(
 ) -> None:
     """Write the project. `data`: long texts (key -> text) for the Data
     sheet, e.g. project_data.end_save(). Written to a temporary file first,
-    so a failed save never leaves a broken project."""
+    so a failed save never leaves a broken project.
+
+    Paths in the params are written relative to the folder of `file_path`
+    (absolute only on another drive), so the folder can be moved with the
+    project; load_project() makes them absolute again (project_paths.py)."""
     _require_openpyxl()
+    base = os.path.dirname(os.path.abspath(str(file_path)))
 
     data = dict(data or {})
     # write_only: rows are streamed to the file -- much faster and lighter
@@ -286,7 +293,7 @@ def save_project(
     ws_nodes.append(fixed_cols)
 
     for n in nodes:
-        params_text = json.dumps(n.get("params", {}), ensure_ascii=False)
+        params_text = json.dumps(project_paths.params_to_file(n.get("params", {}), base), ensure_ascii=False)
         if len(params_text) > CHUNK:
             key = f"params/{n.get('node_id', '')}"
             data[key] = params_text
@@ -368,15 +375,20 @@ def save_project(
 
 def load_project(file_path: str | Path) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, Any]]:
     """(nodes, links, meta). meta['data'] = the Data sheet (key -> text),
-    for project_data.begin_load()."""
+    for project_data.begin_load(). Paths that save_project() made relative
+    are absolute again, under the folder the project file is in now."""
     _require_openpyxl()
+    base = os.path.dirname(os.path.abspath(str(file_path)))
 
     # read_only: rows are streamed from the file -- much faster for big files.
     wb = load_workbook(str(file_path), data_only=True, read_only=True)
     try:
-        return _load_workbook(wb)
+        nodes, links, meta = _load_workbook(wb)
     finally:
         wb.close()
+    for n in nodes:
+        n["params"] = project_paths.params_from_file(n["params"], base)
+    return nodes, links, meta
 
 
 def _read_data_sheet(wb) -> dict[str, str]:
