@@ -69,6 +69,11 @@ INTERPOLATION
   PCHIP (shape-preserving cubic, no overshoot) or linear. No value across a
   gap longer than 'max gap' s (paused recording), next to a failed photo,
   or outside a camera's tracked photos (NaN).
+  Every photo of the reference camera gives an output time; none is left out.
+  The first or last photo of a recording segment often has no photo of another
+  camera on one side, so that camera would have no value there. 'edge hold' > 0
+  gives it the value of its nearest photo instead, when that is at most so many
+  seconds away. Right when the specimen stands still at the ends of a segment.
 
 SYNC CHECK (optional)
   For every non-reference camera, its offset is varied (+- range, step) and
@@ -79,7 +84,7 @@ SYNC CHECK (optional)
 """
 
 DEFAULTS = {"timeline_csv": "", "cam_map": "", "ref_camera": "1", "offsets": "", "method": "pchip",
-            "max_gap": "3.0", "scan_range": "0.6", "scan_step": "0.05", "scan_frames": "200"}
+            "max_gap": "3.0", "edge_hold": "0", "scan_range": "0.6", "scan_step": "0.05", "scan_frames": "200"}
 
 TIPS = {
     "timeline_csv": "Optional: timeline CSV exported by Common Timeline (columns camera, photo, t). Used when the "
@@ -97,6 +102,10 @@ TIPS = {
               "lines between photos (a bit smoother noise, but cuts the peaks of fast cycles).",
     "max_gap": "Seconds: no interpolation across a gap between two photos longer than this (paused recording). "
                "About 1.5 x the photo interval: 3 s for ~2 s photos.",
+    "edge_hold": "Seconds, 0 = off. At the ends of a recording segment, where a camera has a photo on one side only: "
+                 "use its nearest photo when it is at most this far away, so that no time loses that camera. About "
+                 "1.5 x the photo interval. The error is the motion during that time, so use it only when the "
+                 "specimen is held still at the ends of the segments.",
     "scan_range": "Sync check: offsets from -range to +range seconds are tried. 0.3-1.0 s.",
     "scan_step": "Sync check: step of the offsets tried (s). 0.02-0.1. Smaller = finer, slower.",
     "scan_frames": "Sync check: number of output times used (evenly spread over the record). 100-300. More = "
@@ -285,6 +294,7 @@ class TimeResampleNode(BaseNode):
         C, N = len(ts["cams"]), ts["p0"].shape[1]
         out = np.full((len(t_ref), C, N, 2), np.nan)
         method, gap = self._vars["method"].get(), float(self._vars["max_gap"].get() or 3)
+        hold = float(self._vars["edge_hold"].get() or 0)
         missing = []
         for c, cam in enumerate(ts["cams"]):
             if cam is None:
@@ -299,7 +309,7 @@ class TimeResampleNode(BaseNode):
             if c == rc and offsets is None and ref_rows is None:
                 out[:, c] = cam["pts"][:dc][ok]
             else:
-                out[:, c] = mt.resample(tc, cam["pts"][:dc][ok], t_ref, method, gap)
+                out[:, c] = mt.resample(tc, cam["pts"][:dc][ok], t_ref, method, gap, hold)
         return out, t_ref, missing
 
     # ── compute ───────────────────────────────────────────────────────────
@@ -484,6 +494,7 @@ class TimeResampleNode(BaseNode):
         f.section("Interpolation")
         f.combo("method", self._vars["method"], ("pchip", "linear"), TIPS["method"], on_change=self._recompute)
         f.entry("max gap s", self._vars["max_gap"], TIPS["max_gap"], on_enter=self._recompute)
+        f.entry("edge hold s", self._vars["edge_hold"], TIPS["edge_hold"], on_enter=self._recompute)
         f.buttons([("Apply", self._recompute, "Resample again with the settings above and send the result on."),
                    ("Help", lambda: messagebox.showinfo("Time Resample", HELP_TEXT, parent=parent),
                     "How the node works.")])

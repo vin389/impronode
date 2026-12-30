@@ -96,6 +96,19 @@ def test_camera_motion_model_roundtrip():
     assert only_r["rms"][0] > fit["rms"][0] * 10        # the scale is needed here
 
 
+def test_resample_edge_hold():
+    t = np.array([0.0, 2, 4, 100, 102, 104])
+    x = np.stack([10 * t, t], 1)
+    x[3, 1] = np.nan                                                 # a lost point stays lost
+    td = np.array([-5.0, -1, 3, 5, 6.9, 50, 98.5, 99, 101, 105])
+    off, on = mt.resample(t, x, td), mt.resample(t, x, td, "pchip", 3.0, 2.0)
+    assert np.isnan(off[[0, 1, 3, 4, 5, 6, 7, 9], 0]).all()
+    np.testing.assert_allclose(on[:, 0], [np.nan, 0, 30, 40, np.nan, np.nan, 1000, 1000, 1010, 1040], atol=1e-9)
+    assert np.isnan(on[[6, 7, 8], 1]).all() and on[9, 1] == 104
+    ok = np.isfinite(off)
+    np.testing.assert_array_equal(off[ok], on[ok])                   # interpolated values do not change
+
+
 def test_resample_and_gaps():
     t = np.array([0.0, 2.0, 4.0, 6.0, 12.0, 14.0])
     x = np.stack([t * 1.5, -t], 1)[:, None, :]           # (S, 1, 2)

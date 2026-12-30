@@ -616,9 +616,11 @@ def flag_fixed_points(resid: np.ndarray, inlier: np.ndarray, motion_signal: np.n
 # ══ time ═════════════════════════════════════════════════════════════════════
 
 def resample(t_src: np.ndarray, x_src: np.ndarray, t_dst: np.ndarray, method: str = "pchip",
-             max_gap: float = 3.0) -> np.ndarray:
+             max_gap: float = 3.0, edge_hold: float = 0.0) -> np.ndarray:
     """x_src (S, ...) at t_src -> (len(t_dst), ...) at t_dst. NaN outside the
-    photos, across gaps > max_gap s, and next to a missing sample."""
+    photos, across gaps > max_gap s, and next to a missing sample. edge_hold > 0:
+    outside the photos and in such gaps, the nearest photo's value when it is at most
+    edge_hold s away (no extrapolation)."""
     from scipy.interpolate import PchipInterpolator
     t_src = np.asarray(t_src, float)
     t_dst = np.asarray(t_dst, float)
@@ -653,6 +655,11 @@ def resample(t_src: np.ndarray, x_src: np.ndarray, t_dst: np.ndarray, method: st
         miss = ~ok[jj] | ~ok[jj - 1]
         v[(bad | miss) & ~exact] = np.nan
         out[:, q] = v
+    if edge_hold > 0 and bad.any():
+        i = np.flatnonzero(bad)
+        k = np.where(np.abs(t_src[jj[i]] - t_dst[i]) < np.abs(t_src[jj[i] - 1] - t_dst[i]), jj[i], jj[i] - 1)
+        near = np.abs(t_src[k] - t_dst[i]) <= edge_hold
+        out[i[near]] = flat[k[near]]
     return out.reshape((len(t_dst),) + x_src.shape[1:])
 
 
