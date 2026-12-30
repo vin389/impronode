@@ -83,11 +83,11 @@ All parameters of one camera in ONE float64 vector (`node_editor/cam_params.py`,
   frame from `rvec` / `tvec`). The separate pins stay for old projects.
   Camera Params Convert converts between the two forms.
 
-Nodes with a `cam_params` input: Project Points, Undistortion,
+Nodes with a `cam_params` input: Solve PnP, Fine Sync, Project Points, Undistortion,
 Triangulation (rows 0 / 1, or C cameras with `img_pts` (C, N, 2)), Stereo
 Sync (rows 0 / 1), Structural Mesh Viewer, Camera Layout Viewer (rows 0 / 1),
 Camera Calibration (`cam_params_in`). Outputs: Camera Calibration,
-Camera Calibration 2, Image/Data Simulator (`cam_params`).
+Camera Calibration 2, Solve PnP, Image/Data Simulator (`cam_params`).
 
 ## 4. Several cameras (or curves, sets ...)
 

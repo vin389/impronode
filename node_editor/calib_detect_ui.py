@@ -62,7 +62,8 @@ LINE_METHOD_TIP = (
     "IN THE SOLVE: each line's points are undistorted with the current camera, a straight line is fitted, and the "
     "points' distances to it (px) are minimized.")
 SRC_COLORS = {"feature": "#2ecc40", "aruco": "#00d1ff", "manual": "#ffffff", "checker": "#ff70d0",
-              "suggested": "#ffd400", "suggested_checker": "#ff9f1a"}
+              "suggested": "#ffd400", "suggested_checker": "#ff9f1a",
+              "used": "#3ddc84", "left out": "#ff4030"}                    # Solve PnP's points
 # kind of a suggestion -> (row name prefix, row src)
 SUGGESTION_ROWS = {"feature": ("F", "feature"), "checker": ("CT", "checker")}
 
@@ -181,6 +182,8 @@ DET_TIPS = {
 
 class DetectMixin:
     """Automatic common points: ArUco markers and natural features."""
+
+    MATCH_EDIT = True             # Matches view: suggestions, Accept / Reject (False: only looking, as in Solve PnP)
 
     # ── state ───────────────────────────────────────────────────────────────
     def _det_init(self) -> None:
@@ -1341,12 +1344,13 @@ class DetectMixin:
             tip = "The camera shown on this side. Lines join the same point in the two cameras."
             add_tooltip(lbl, tip)
             add_tooltip(cb, tip)
-        var = self._det_ui.get("show_sug") or tk.BooleanVar(value=True)
-        self._det_ui["show_sug"] = var
-        ch = tk.Checkbutton(bar, text="suggestions", variable=var, font=("Arial", 8), command=self._match_draw)
-        ch.pack(side="left")
-        add_tooltip(ch, "Show the matches not yet accepted (features yellow, checker targets orange; also needs "
-                        "'features' / 'checkers').")
+        if self.MATCH_EDIT:
+            var = self._det_ui.get("show_sug") or tk.BooleanVar(value=True)
+            self._det_ui["show_sug"] = var
+            ch = tk.Checkbutton(bar, text="suggestions", variable=var, font=("Arial", 8), command=self._match_draw)
+            ch.pack(side="left")
+            add_tooltip(ch, "Show the matches not yet accepted (features yellow, checker targets orange; also needs "
+                            "'features' / 'checkers').")
         row = tk.Frame(tab)
         row.pack(fill="x")
         self._pack_view_checks(tab, row, "matches", self._match_draw)
@@ -1361,6 +1365,8 @@ class DetectMixin:
                                ("Fit both images", lambda: self._match_fit(None),
                                 "Show both whole images again (undo all panning and zooming). A double-click on one "
                                 "image fits only that one.")):
+            if not self.MATCH_EDIT and cmd in (self._match_accept, self._match_reject, self._match_accept_shown):
+                continue
             b = tk.Button(bar2, text=text, font=("Arial", 8), command=cmd)
             b.pack(side="left", padx=(0, 3))
             add_tooltip(b, tip)
@@ -1378,12 +1384,14 @@ class DetectMixin:
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             c.bind(seq, self._match_wheel)
         c.bind("<Enter>", lambda _e: c.focus_set())
-        for key, fn in (("a", self._match_accept), ("r", self._match_reject), ("<Delete>", self._match_reject)):
+        for key, fn in (("a", self._match_accept), ("r", self._match_reject),
+                        ("<Delete>", self._match_reject)) if self.MATCH_EDIT else ():
             c.bind(key if key.startswith("<") else f"<KeyPress-{key}>", lambda _e, f=fn: f())
         add_tooltip(c, "Two cameras side by side. Each image pans and zooms on its own: drag = pan, wheel = zoom at "
                        "the mouse, double-click = whole image ('Fit both images' for both). Lines always join the same "
                        "point in the two images (a line whose end is outside its image is hidden until it comes "
-                       "back). Click a point (or near it) to select it; a = accept, r / Delete = reject. A wrong "
+                       "back). Click a point (or near it) to select it"
+                       + ("; a = accept, r / Delete = reject" if self.MATCH_EDIT else "") + ". A wrong "
                        "match usually shows as a line that does not run like its neighbours.")
         self._det_ui["match_canvas"] = c
         self._match_photos = []
@@ -1541,7 +1549,8 @@ class DetectMixin:
         self._match_extras(c, (a, b), items)
         n_sug = sum(1 for it in items if it[0].startswith("suggested"))
         if sel is None:
-            self._det_ui["match_info"].set(f"{len(items)} shown ({n_sug} suggestions). Click a point to select it.")
+            self._det_ui["match_info"].set(f"{len(items)} shown" + (f" ({n_sug} suggestions)" if self.MATCH_EDIT else "")
+                                           + ". Click a point to select it.")
 
     def _match_extras(self, c, cams, items) -> None:
         """Matches view: names, projections, '?' axes and grids of both images

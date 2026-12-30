@@ -18,6 +18,7 @@ from tkinter import filedialog, messagebox
 import numpy as np
 
 from node_editor import mesh_tracking_engine as mt
+from node_editor import track_split
 from node_editor.base_node import BaseNode
 from node_editor.execution import ExecutionMode
 from node_editor.job_progress import run_job
@@ -72,7 +73,11 @@ METHOD
   flatten the top of the buckle. Quadratic is noisier on flat areas. Where
   the refinement fails the template match is kept. Both need the Python
   package numba and take longer.
-  Cameras run in parallel threads.
+  Cameras run in parallel threads. 'processes' > 1 is several times faster:
+  every camera's photos are cut into pieces tracked at the same time. The
+  result is the same (each photo is matched with the reference photo), but
+  'first search' must then cover the largest motion of the whole test. The
+  photo at each joint is tracked twice and the difference is reported.
 
 RUN / RESULT
   Run starts tracking in the background (progress window, Cancel keeps the
@@ -90,7 +95,7 @@ DEFAULTS = {
     "folders": "", "pattern": "*.jpg;*.jpeg", "frames": "all", "ref_photo": "1",
     "template": "41", "search": "14", "first_search": "96", "levels": "2", "first_levels": "4",
     "min_cc": "0.6", "fine": "4", "key_cc": "0", "neighbor_tol": "3",
-    "matching": "template", "threads": "auto", "result_file": "",
+    "matching": "template", "threads": "auto", "processes": "1", "result_file": "",
 }
 
 TIPS = {
@@ -140,6 +145,11 @@ TIPS = {
                 "is noisier where the surface stays flat.",
     "threads": "Cameras tracked at the same time: 'auto' = one thread per camera (up to the CPU count), or a "
                "number. Use 1 if the computer becomes unresponsive.",
+    "processes": "1 = one thread per camera. More = the photos of every camera are cut into pieces that are tracked at "
+                 "the same time in this many processes (about 0.6 GB of memory each): several times faster. Advised: "
+                 "up to half the number of logical processors. Needs key ZNCC 0, and 'first search' larger than the "
+                 "largest motion of the whole test. Not used together with Resume of an unfinished result: a "
+                 "cancelled run goes on with its finished pieces when you press Run again.",
     "result_file": "File the result is saved to (.npz) and loaded from when the project opens. Empty = "
                    "<project name>__<node>__tracks.npz next to the project.",
 }
@@ -175,6 +185,7 @@ class SurfaceMeshTrackerNode(BaseNode):
         self._info_var = tk.StringVar(value="")
         self._result: dict | None = None
         self._last_inputs: dict = {}
+        self._joint_notes: list[str] = []
         self._running = False
         self._view: ZoomView | None = None
         self._prev_cam = tk.IntVar(value=1)
@@ -306,7 +317,7 @@ class SurfaceMeshTrackerNode(BaseNode):
         total = [len(c["frames"]) for c in r["cams"] if c is not None]
         self._face_var.set(f"{len(done)} cameras tracked\nphotos {min(done) if done else 0}/{max(total) if total else 0}"
                            f", {p0.shape[1]} points")
-        self._info_var.set("\n".join(mt.trackset_summary(r)))
+        self._info_var.set("\n".join(mt.trackset_summary(r) + self._joint_notes))
         self.set_status("ok" if done == total else "partial", "#2f6b3b" if done == total else "#cc8800")
         return {"tracks": r}
 
@@ -355,6 +366,8 @@ class SurfaceMeshTrackerNode(BaseNode):
         nb = mt.mesh_neighbors(sizes, shapes)
         th = self._vars["threads"].get().strip().lower()
         threads = None if th in ("", "auto") else max(1, int(th))
+        pr = self._vars["processes"].get().strip()
+        processes = int(pr) if pr.isdigit() and starts is None else 1
         path = self.result_path()
         partial = {}
         lock = threading.Lock()
@@ -381,8 +394,15 @@ class SurfaceMeshTrackerNode(BaseNode):
                 text = "  ".join(f"{names[k]} {dn[k]}/{len(jobs[k]['frames'])}" for k in range(len(jobs)) if jobs[k])
                 if job is not None:
                     job.done, job.total, job.text = sum(dn), total, text
-                elif log is not None and d % 25 == 0:
+                elif log is not None and (d % 25 == 0 or processes > 1):
                     log(text)
+            if processes > 1:
+                res, notes = track_split.track_split(jobs, s, nb, processes, path + ".parts", progress=prog,
+                                                     cancel=job.cancel if job is not None else None)
+                self._joint_notes = notes
+                ts = save(res)
+                track_split.clear_parts(path + ".parts")
+                return ts
             res = mt.track_all(jobs, s, nb, prog, job.cancel if job is not None else None, threads, starts,
                                checkpoint=checkpoint)
             return save(res)
@@ -449,7 +469,7 @@ class SurfaceMeshTrackerNode(BaseNode):
                            ("first_search", "first search +- px"), ("levels", "pyramid levels"),
                            ("first_levels", "first levels"), ("min_cc", "min ZNCC"), ("fine", "fine radius px"),
                            ("key_cc", "key-frame ZNCC"), ("neighbor_tol", "neighbour tol px"),
-                           ("threads", "threads")):
+                           ("threads", "threads"), ("processes", "processes")):
             f.entry(label, self._vars[key], TIPS[key])
         f.combo("matching", self._vars["matching"], mt.MATCHING, TIPS["matching"])
         f.section("Result")
