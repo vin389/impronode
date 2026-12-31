@@ -124,3 +124,40 @@ def test_node_to_triangulation_grid(scene, root):
     assert t["xw_grid"].shape == (1, 13, 4, 3)
     assert np.allclose(np.nanmean(t["xw_grid"][..., 1]), Y_TRUE, atol=0.3)
     assert np.allclose(t["xw"], out["xw"], equal_nan=True)
+
+
+def test_keep_start_points_when_the_calibration_changes(scene, root, dialogs):
+    imgs, cams, _poses = scene
+    new = np.array(cams, float)
+    new[:, 5:8] += [[3.0, 0, 0], [0, 3.0, 0], [0, 0, 4.0]]              # another calibration (pose)
+    params = {"u_range": "0 300", "v_range": "400 1600", "step": "100", "search": "20"}
+
+    def run(node, c):
+        return node.compute({"cam_params": c, "images": imgs})
+
+    node = SurfaceMeshMatcherNode("k1", tk.Canvas(root))
+    node.set_params(params)
+    first = run(node, cams)
+    moved = run(node, new)
+    assert np.nanmax(np.abs(moved["img_pts"] - first["img_pts"])) > 0.5
+
+    run(node, cams)
+    win = tk.Toplevel(root)
+    node.build_inspector(win)
+    node._keep_box.invoke()                                              # remembers `cams`
+    again = SurfaceMeshMatcherNode("k2", tk.Canvas(root))                # saved with the project
+    again.set_params(node.get_params())
+    for n in (node, again):
+        kept = run(n, new)
+        assert np.array_equal(kept["img_pts"], first["img_pts"], equal_nan=True)
+        assert np.nanmax(np.abs(kept["xw"] - first["xw"])) > 0.5         # xw: the present calibration
+        assert "start points kept" in n._face_var.get()
+
+    node._keep_box.invoke()                                              # asked; the answer is no
+    assert dialogs[-1][0] == "askyesno" and node.get_params()["keep_points"]
+    assert np.array_equal(run(node, new)["img_pts"], first["img_pts"], equal_nan=True)
+    assert run(node, new[:2]) == {} and "remembers 3 cameras" in node._face_var.get()
+    win.destroy()
+
+    again.set_params({"keep_points": False, "kept_cam_params": ""})
+    assert np.array_equal(run(again, new)["img_pts"], moved["img_pts"], equal_nan=True)

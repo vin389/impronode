@@ -229,6 +229,7 @@
   "Mesh from v0 to v1, e.g. '25 2025'.": "網格從 v0 到 v1，例如 '25 2025'。",
   "Distance between mesh nodes (world unit).": "網格節點之間的距離（世界單位）。",
   "Template width (world unit) around each node. 30-60 mm for speckle like the 0924 specimens.": "每個節點周圍範本的寬度（世界單位）。像 0924 試體的斑點約用 30-60 mm。",
+  "Tick this BEFORE you change the calibration. The node remembers the present camParams and keeps matching with them, so the start points do not move and a finished tracking stays valid. The new calibration is still used after the tracker. Untick to match with the present calibration; tracking must then be run again.": "請在更換校正「之前」勾選。node 會記住目前的 camParams，並繼續用它做比對，因此起點不會移動，已完成的追蹤仍然有效。追蹤之後的步驟仍使用新的校正。取消勾選則改用目前的校正比對，之後必須重新追蹤。",
   "Search radius (world unit): expected offset of the real surface from the plane (e.g. 20) plus a margin.": "搜尋半徑（世界單位）：真實表面與平面的預期偏移（例如 20）再加裕度。",
   "World units per ortho-image pixel. About the photos' resolution on the surface (1 mm/px for the 0924 cameras).": "正射影像每個像素代表的世界單位。約等於照片在表面上的解析度（0924 的相機為 1 mm/px）。",
   "A match is accepted when its ZNCC is at least this (0.6 - 0.8).": "ZNCC 至少達到此值才接受比對結果（0.6 - 0.8）。",

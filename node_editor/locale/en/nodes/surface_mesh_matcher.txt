@@ -1,7 +1,7 @@
 [what]
 Finds the image point of every node of a regular surface mesh in every camera. The nodes lie on a nominal plane  O + u e_u + v e_v. Each photo is resampled on that plane ("ortho image"), using the camera parameters; points that really lie on the plane then coincide in all cameras, and points a little off it are shifted a little. A template around each node in one camera is searched in the others by normalised correlation (ZNCC), to a fraction of a pixel. The found image points are triangulated, and cameras with a large reprojection error are dropped.
 [design]
-Two cameras see a wall under different angles, so a square in one photo is a trapezium in the other, and direct matching fails. On the common plane the patterns look alike. The plane needs to be only roughly right; the first result can be used to improve it. Whatever cannot be matched is NaN with a reason, instead of a wrong value. The result starts the tracking of the whole test (Surface Mesh Tracker).
+Two cameras see a wall under different angles, so a square in one photo is a trapezium in the other, and direct matching fails. On the common plane the patterns look alike. The plane needs to be only roughly right; the first result can be used to improve it. Whatever cannot be matched is NaN with a reason, instead of a wrong value. The result starts the tracking of the whole test (Surface Mesh Tracker). Tracking follows image points and does not depend on the calibration; 'keep start points' therefore keeps the points, and a long tracking, when only the calibration changes.
 [in cam_params]
 The cameras, one row each, all in the same world system.
 [in images]

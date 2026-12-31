@@ -11,10 +11,11 @@ The method is in node_editor/surface_mesh_engine.py (module doc).
 
 from __future__ import annotations
 
+import json
 import os
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 import cv2
 import numpy as np
@@ -71,6 +72,23 @@ MATCHING (see node_editor/surface_mesh_engine.py)
   (worst first, while 3 or more remain); a 2-camera node with a large error
   is dropped.
 
+KEEP START POINTS (after a change of the calibration)
+  The matching needs the camera parameters, so a new calibration moves
+  imgPts by a pixel or so, and a finished tracking (Surface Mesh Tracker)
+  no longer belongs to them, although the old points still are the same
+  material points in all cameras. Tick 'keep start points' BEFORE you change
+  the calibration: the node remembers the present camParams (saved in the
+  project) and goes on matching with them, so imgPts stay as they are and
+  the tracking remains valid. The new camParams are used for xw and by all
+  nodes after the tracker (camera motion, fine sync, triangulation, fields).
+  Calibration already changed? Connect the old one again, tick, then connect
+  the new one.
+  uv and objPts stay those of the remembered calibration. Mesh, plane,
+  matching settings, masks and photos still act: changing them moves the
+  points, and the tracking must be run again. Untick to match with the
+  present calibration (nodes that failed before may then be found), and
+  track again.
+
 MASKS
   Surface masks (move WITH the surface, e.g. bolts mounted on it), in u, v:
       circle u v r
@@ -101,6 +119,8 @@ DEFAULTS = {
     "u_range": "0 250", "v_range": "0 2050", "step": "25",
     "template": "41", "search": "30", "res": "1", "min_cc": "0.6", "min_std": "8", "max_reproj": "3",
     "refine": True, "ref_order": "", "files": "", "surface_masks": "", "static_masks": "",
+    "keep_points": False,
+    "kept_cam_params": "",               # JSON rows of camParams, while keep_points is on
 }
 STATUS_COLORS = {"3": "#00d000", "2": "#ffd000", "0": "#ff3030", "-1": "#a0a0a0", "-2": "#606060"}
 
@@ -222,18 +242,51 @@ class SurfaceMeshMatcherNode(BaseNode):
         return g
 
     # ── compute ────────────────────────────────────────────────────────────
+    @staticmethod
+    def _cameras(cam_params) -> list:
+        rows = cp.split(cam_params)
+        if not rows:
+            raise ValueError("connect camParams (one row per camera)")
+        cams = []
+        for k, r in enumerate(rows):
+            c = None if r is None else cp.unpack(r)
+            if c is None or c["rvec"] is None or c["tvec"] is None:
+                raise ValueError(f"camera {k + 1}: no parameters / no pose in camParams")
+            cams.append(se.Camera(c["K"], c["D"], c["rvec"], c["tvec"], c.get("size")))
+        return cams
+
+    def _matching_cameras(self, cam_params, cams: list) -> list:
+        """The cameras to match with: `cams` itself, or the remembered ones ('keep start points')."""
+        if not self._vars["keep_points"].get():
+            return cams
+        now = np.atleast_2d(np.asarray(cam_params, float))
+        text = self._vars["kept_cam_params"].get()
+        if not text:                                                  # just ticked: remember the present ones
+            self._vars["kept_cam_params"].set(json.dumps(now.tolist()))
+            return cams
+        kept = np.asarray(json.loads(text), float)
+        if kept.shape == now.shape and np.array_equal(kept, now, equal_nan=True):
+            return cams
+        old = self._cameras(kept)
+        if len(old) != len(cams):
+            raise ValueError(f"'keep start points' remembers {len(old)} cameras, camParams has {len(cams)}: untick it")
+        return old
+
+    def _on_keep_points(self) -> None:
+        if not self._vars["keep_points"].get() and self._vars["kept_cam_params"].get():
+            if not messagebox.askyesno(
+                    "Keep start points", "Forget the remembered calibration?\n\nThe start points are then matched with "
+                    "the present camParams. If these differ, a finished tracking no longer fits and must be run again.",
+                    parent=self._keep_box):
+                self._vars["keep_points"].set(True)
+                return
+            self._vars["kept_cam_params"].set("")
+        self._recompute()
+
     def compute(self, inputs: dict) -> dict:
         self._last_inputs = dict(inputs)
         try:
-            rows = cp.split(inputs.get("cam_params"))
-            if not rows:
-                raise ValueError("connect camParams (one row per camera)")
-            cams = []
-            for k, r in enumerate(rows):
-                c = None if r is None else cp.unpack(r)
-                if c is None or c["rvec"] is None or c["tvec"] is None:
-                    raise ValueError(f"camera {k + 1}: no parameters / no pose in camParams")
-                cams.append(se.Camera(c["K"], c["D"], c["rvec"], c["tvec"], c.get("size")))
+            cams = self._cameras(inputs.get("cam_params"))
             images = inputs.get("images")
             files = inputs.get("files")
             if images is not None:
@@ -252,19 +305,25 @@ class SurfaceMeshMatcherNode(BaseNode):
             if sum(g is not None for g in grays) < 2:
                 raise ValueError("photos of 2 or more cameras needed (Photos box, 'files' or 'images')")
             plane, s = self._settings(len(cams))
-            res = se.match_mesh(grays, cams, plane, s)
+            match_cams = self._matching_cameras(inputs.get("cam_params"), cams)
+            res = se.match_mesh(grays, match_cams, plane, s)
+            if match_cams is not cams:                                # same image points, present calibration
+                res["xw"], err = se.triangulate(cams, res["img_pts"])
+                res["info"] += (f"\nstart points kept from an earlier calibration; median reprojection error "
+                                f"with the present one {np.nanmedian(err):.2f} px")
         except Exception as e:                                       # noqa: BLE001
             self._face_var.set(f"error: {e}")
             self._info_var.set(f"error: {e}")
             self.set_status("error", "#cc0000")
             self._result = None
             return {}
-        self._result, self._cams, self._grays = res, cams, grays
+        self._result, self._cams, self._grays = res, match_cams, grays
         w = res["offset"]
         obj = plane.point(res["uv"][:, 0], res["uv"][:, 1], w[0] * res["uv"][:, 0] + w[1] * res["uv"][:, 1] + w[2])
         st = res["status"]
         self._face_var.set(f"{int(res['grid_shape'][0])} x {int(res['grid_shape'][1])} nodes, "
-                           f"{int((st >= 2).sum())} matched\n{int((st >= 3).sum())} by 3+ cameras")
+                           f"{int((st >= 2).sum())} matched\n{int((st >= 3).sum())} by 3+ cameras"
+                           + ("\nstart points kept" if match_cams is not cams else ""))
         self._info_var.set(res["info"])
         self.set_status("ok", "#2f6b3b")
         self._draw_preview()
@@ -286,7 +345,7 @@ class SurfaceMeshMatcherNode(BaseNode):
     def set_params(self, params: dict) -> None:
         for k, v in (params or {}).items():
             if k in self._vars:
-                self._vars[k].set(bool(v) if k == "refine" else str(v))
+                self._vars[k].set(bool(v) if isinstance(DEFAULTS[k], bool) else str(v))
 
     # ── inspector ──────────────────────────────────────────────────────────
     def build_inspector(self, parent: tk.Frame) -> None:
@@ -338,6 +397,16 @@ class SurfaceMeshMatcherNode(BaseNode):
         cb = tk.Checkbutton(left, text="refine plane (fit w = a u + b v + c, match again)",
                             variable=self._vars["refine"], font=("Arial", 8), command=self._recompute)
         cb.grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        self._keep_box = tk.Checkbutton(left, text="keep start points (when the calibration changes)",
+                                        variable=self._vars["keep_points"], font=("Arial", 8),
+                                        command=self._on_keep_points)
+        self._keep_box.grid(row=row, column=0, columnspan=2, sticky="w")
+        add_tooltip(self._keep_box,
+                        "Tick this BEFORE you change the calibration. The node remembers the present camParams "
+                        "and keeps matching with them, so the start points do not move and a finished tracking "
+                        "stays valid. The new calibration is still used after the tracker. Untick to match with "
+                        "the present calibration; tracking must then be run again.")
         row += 1
         for key, title, h, tip in (
                 ("files", "Photos (one path per camera, camParams order)", 3,
