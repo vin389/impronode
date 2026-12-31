@@ -1,0 +1,21 @@
+#source: 0effe9a6813b
+Tracking Error
+==============
+在照片上顯示 Surface Mesh Tracker 各點的可靠程度。真正的位置未知，因此提供四種不同的誤差跡象；錯誤的比對通常會同時出現在其中幾種。
+
+QUANTITIES 物理量
+  neighbour deviation (px)：點的位移減去以最多 8 個相鄰網格點（不含該點）的位移擬合的平面。平滑運動、旋轉與均勻應變的結果為 0；錯誤或含雜訊的比對則不是。真正的局部變形（挫屈、裂縫、螺栓頭）也會顯示出來：請看照片。箭頭表示方向。純雜訊 s 在網格內部約得到 1.06 s。
+  time jitter (px)：位置減去前後各一張照片位置的中點，並縮放成大小為 s 的隨機雜訊得到 s。真正的加速度（載重反向）也會顯示，在整個表面呈現相同的值。
+  1 - match quality：1 - 範本比對的 ZNCC：0 = 完全相同。表面改變（塗料、光線、旋轉、挫屈）時會增加。
+  not tracked (%)：0 = 追蹤成功，50 = 經相鄰點檢查修正，100 = 失敗。搭配 'mean over time' = 追丟照片的比例。
+  displacement (px)：相對於參考照片的移動，供對照。
+
+USE 使用方式
+  1. 連接 'tracks'（Surface Mesh Tracker，或 Camera Motion Correction 的 tracks_out：此時結果不含相機的晃動）。
+  2. 選擇相機，移動滑桿。
+  3. Analyze：每部相機的表格、隨時間的曲線，以及 'over time' 圖。
+  4. Save video：以指定的 fps 為每個所選列繪製一張圖。
+  沒有網格（沒有 grid_shape）的點沒有 neighbour deviation。
+
+VIEW 'flat' 攤平檢視
+  每個網格節點寬一個單位；多個網格並排繪製，方向與照片相同。

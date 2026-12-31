@@ -1,0 +1,32 @@
+[what]
+Puts up to six cameras on one common time axis, using the movement of the specimen that all of them see.
+1. A small mesh is tracked in each camera; its median movement is the sync signal. Loading blocks and holds are found in it.
+2. Coarse: the time offset with the best correlation is searched, blocks are linked, and matching moments (windows, peaks) become anchors. A piecewise straight time map goes through them:  common time = f_c(camera time).
+3. Fine (optional): one more small shift per camera, by the best correlation, or by the smallest reprojection error of triangulated points.
+Flashing lamps or clocks (sync markers) can be used to check the result.
+[design]
+Cameras are started by hand, their frame rates are not exact, and they skip or stall, so one offset for the whole test is not enough; anchors along the test follow the drift. Everything is in one node with its own tracker, plots and corrections by hand, because the automatic result has to be checked by eye. The reference camera's own clock defines the time axis. For photo cameras with clocks or EXIF times, Common Timeline and Fine Sync are the newer, separate way.
+[in files_*]
+Photos of this camera, from Image Sequence. Replaces the files chosen in the inspector.
+[out timestamps]
+Time of every frame of every camera on the common axis, (C, K), seconds; NaN after the last frame of a camera.
+[out frame_counts]
+Number of frames of each camera, (C,).
+[out intervals]
+Nominal time between frames of each camera, (C,), seconds.
+[out fine_shift]
+The fine shift contained in 'timestamps', (C,), seconds.
+[out point_shift]
+Fine shift for each point (rolling shutter or per point), (C, Q), seconds.
+[out active]
+State of each frame, (C, K): 1 loading block, 0 hold, -1 not tracked.
+[out signals]
+The sync signal, (C, K), pixels; NaN = not tracked.
+[out names]
+Camera names, one per line.
+[out marker_signals]
+Signals of the marker regions: a list with one array (frames, regions) per camera.
+[out marker_events]
+Marker events, (N, 5): camera, group, region, frame (from 0), common time.
+[out marker_names]
+Names of the marker groups and of each camera's regions.

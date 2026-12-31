@@ -19,6 +19,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.frame_selector import parse_selector
 from node_editor.project_context import get_project_directory
 from node_editor.video_frame_reader import VideoFrameReader, VIDEO_EXTS
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip
 
 
@@ -1692,7 +1693,7 @@ Ctrl+H shows this help.
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", self.HELP_TEXT)
+        insert_help(txt, self.HELP_TEXT, self.NODE_TYPE)
         txt.configure(state="disabled")
         popup.bind("<Escape>", lambda _e: popup.destroy())
         self._help_popup = popup

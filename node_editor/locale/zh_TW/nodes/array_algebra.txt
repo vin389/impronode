@@ -1,0 +1,21 @@
+[what]
+對最多五個陣列執行一種 NumPy 運算（在 inspector 中選擇）：
+- 線性代數：矩陣乘積 A B、反矩陣、行列式、特徵值、解 A x = b、最小平方 min |A x - b|、SVD A = U S Vt、QR、Cholesky、範數、條件數；
+- 組合：concatenate、stack、hstack / vstack / dstack、transpose。
+線性代數以 float64 計算；組合運算保留陣列原本的型別，因此也能用於影像。
+[design]
+用一個有選單的 node，取代二十個各只有一種功能的 nodes。發生錯誤時（奇異矩陣、形狀不符）只會顯示在 node 上，不會中斷程式。超過五個陣列時，可串接兩個這種 node。
+[in a]
+主要陣列，所有運算都需要。
+[in b]
+matmul、solve、lstsq 的第二個運算元（等號右邊的 b），或組合運算的第二個陣列。
+[in c, d, e]
+concatenate 與各種 stack 運算的其他陣列，依 a、b、c、d、e 的順序使用。其他運算會忽略它們。
+[in axis]
+concatenate / stack 的方向（0 = 沿著列），取代 inspector 的 Axis。
+[out result]
+運算得到的陣列：乘積、反矩陣、x、特徵向量、U、Q、L，或組合後的陣列。
+[out scalar]
+運算得到的數字：行列式、範數、條件數；lstsq 則為矩陣的秩。
+[out extra]
+其他結果，為 (名稱, 值) 的清單：特徵值、S 與 Vh、R、殘差等。可用 Generic Display 取出其中一項。

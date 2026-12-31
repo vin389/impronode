@@ -1,0 +1,14 @@
+[what]
+Takes the small movement of the camera itself out of the tracks. Points that do not move in the test (for example holes in the reaction wall) are tracked in the same photos. For every photo, the rotation dR of the camera about its centre and a change s of the focal length are fitted so that these fixed points come back to their reference position:
+  x_ref = project( dR^-1 . undistort(x) , s )      (up to 4 unknowns per photo, robust least squares)
+The same correction is then applied to every tracked point.
+[design]
+In a test of hours, a mount creeps and a lens "breathes"; 0.01 degree already moves the image by half a pixel and would look like displacement of the specimen. Correcting the tracks, instead of a pose for every photo, keeps one constant calibration for everything that follows. Translation is not solved, because with fixed points at one depth it cannot be told from rotation. Fixed points that move with the load are found and marked.
+[in tracks]
+Track set from Surface Mesh Tracker.
+[in cam_params]
+The cameras, one row each, in the order of the track set.
+[out tracks_out]
+The track set as if the camera had not moved since the reference photo. Connect to Fine Sync or Time Resample.
+[out motion]
+For each camera a table (S, 5): rotation rx, ry, rz (rad), focal scale - 1, and fit error (px) per photo.

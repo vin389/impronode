@@ -1,0 +1,34 @@
+[what]
+Works out when each photo of ONE camera was really taken, from the coarse times stored in the photos (EXIF).
+A stored time is a window: "10:00:05" means some moment in 10:00:05.000 to 10:00:05.999. While the camera shoots regularly, photo number n was taken at
+  t = a + T n ,
+and this straight line must pass through all windows. Hundreds of windows leave only a tiny range for a and T, so the times are known to milliseconds although each record is only good to a second. Where shooting is irregular, each photo is limited by its own window and by the least and greatest interval to its neighbours.
+[design]
+The configured 2 s is in reality 2.002 s, shots are missed, and camera clocks are wrong by hours. A simple difference of the stored times would hide all this in rounding. Every result has hard limits and a typical error, so later steps know how much to trust it. Missed shots become empty slots instead of a longer interval. Only the headers of the files are read, so thousands of photos take seconds.
+Use one node per camera; bring the cameras together with Common Timeline.
+[in files]
+The photos of one camera, in the order they were taken. Without it the folder in the inspector is used.
+[in nominal_dt]
+The interval set in the camera, seconds; a start value. Replaces the field in the inspector.
+[in time_base]
+Absolute time that shall be t = 0, usually 't_zero_abs' of another camera's node, so that both count from the same moment.
+[out t_est]
+Best estimate of the time of each photo, (N,), seconds after the time zero.
+[out t_lo]
+Lower limit of the true time, (N,).
+[out t_hi]
+Upper limit of the true time, (N,).
+[out t_sigma]
+Typical error (one standard deviation) of each time, (N,), seconds.
+[out dt_est]
+Interval between neighbouring photos, (N-1,), seconds.
+[out seg_id]
+Number of the shooting segment of each photo, (N,).
+[out flags]
+Notes for each photo as a sum of values, (N,): 2 stable, 4 unstable, 8 missed shot before, 32 outlier ... (full list in the detailed guide, section 9).
+[out slot]
+Number of the shot, (N,): grows by 1 per photo and by 2 or more over missed shots.
+[out t_zero_abs]
+Date and time of t = 0 as text.
+[out files]
+The photo paths in the order of the outputs.

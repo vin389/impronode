@@ -1,0 +1,28 @@
+#source: 42e2609faa32
+Template Match Node
+
+用途：
+- 在需要時執行由粗到細的 cv2.matchTemplate 金字塔追蹤。適合大位移，以及在很大的影像上使用小範本的情況，這些情況不適合使用光流法的線性化。
+
+輸入 Pins：
+- prev_img [IMAGE]：前一影格（必接）。
+- next_img [IMAGE]：目前 / 下一影格（必接）。
+- prev_pts [ARRAY float64 Nx2]：要追蹤的點（必接）。
+- next_pts_init [ARRAY float64 Nx2，可不接]：每個點在 next_img 中的初始猜測位置，作用與 cv2.calcOpticalFlowPyrLK 搭配 OPTFLOW_USE_INITIAL_FLOW 時的 nextPts 相同；會把最粗層的搜尋中心移到此處，而不是假設沒有移動。形狀必須與 prev_pts 相同；整列 NaN 的點視為沒有移動。
+- trig [TRIGGER，可不接]：為 false 時只暫存輸入而不計算；每收到一個為真的脈衝，「或」在已為真時每收到一個新的值（因此持續遞增的計數器也適用），就正好計算一次。脈衝到達時若必要輸入尚未齊全，脈衝會排隊等候，齊全後自動執行，不必重新觸發。
+
+Inspector 設定：
+- Template size (w,h)：原解析度下的範本大小。
+- Search range (w,h)：原解析度下的最大位移，只用於最粗的金字塔層。
+- Num levels：高斯金字塔的層數（1 = 一般的 matchTemplate）。
+- Match method：任何 cv2.matchTemplate 方法。
+- Subpixel：以 3x3 二次擬合精修整數峰值位置。
+- Min correlation：status 的成功門檻，範圍 [0, 1]。
+- Fine search radius (w,h)：最粗層之後每一層的剩餘搜尋半徑。
+- Sidelobe exclusion radius：計算 confidence 的主峰與旁峰銳利度時，主峰周圍要遮蔽的半徑。
+
+輸出 Pins：
+- next_pts [ARRAY float64 Nx2]：追蹤到的點（失敗為 NaN）。
+- status [ARRAY uint8 N]：峰值達到 min_correlation 為 1，否則為 0。
+- confidence [ARRAY float64 N]：比對品質 / 銳利度分數，範圍 [0, 1]。
+- ctime [ARRAY float64 Nxnum_levels]：每個點、每一層耗用的秒數。第 0 欄 = 原解析度；最後一欄 = 最粗層（最先處理）。包含擷取子區、比對、精修與峰值評分；不含共用的影像轉換與金字塔建立。失敗的嘗試也會計時；略過的層與非有限值的點為 NaN。使用高解析度的 perf_counter_ns 計時器並換算為秒。量測的是實際經過時間（包含排程與等待），不是處理器時間。

@@ -1,0 +1,17 @@
+[what]
+Defines a coordinate system from three points A, B, C:
+- the origin is B;
+- x points from B to C;
+- z lies in the plane of the three points, at a right angle to x, on the side of A;
+- y = z cross x is normal to the plane (right-handed system).
+The axes, as columns, and the origin form the 4 x 4 matrix r44.
+[design]
+For taking measured 3D points into a system that belongs to the specimen, for example x along the base of a wall and z upwards. The angle A-B-C tells how good the points are: if they mark a right-angled corner it should be near 90 degrees. If it is not, z is still made perpendicular to x; only the side of A is used.
+[in obj_pts]
+A (3, 3) array; row 0 = A (on the z side), row 1 = B (origin), row 2 = C (on the x axis).
+[out r44]
+Local to global:  global point = r44 * local point.
+[out r44_inv]
+Global to local, the inverse. Its rotation (as a Rodrigues vector) and translation are the rvec and tvec of OpenCV.
+[out angle_b_deg]
+Angle A-B-C in degrees, as a check.

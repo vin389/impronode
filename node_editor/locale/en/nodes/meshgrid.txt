@@ -1,0 +1,15 @@
+[what]
+Makes all combinations of the given x, y (and z) values: the points of a regular grid. With nx, ny and nz values it gives nx * ny * nz points, one per row. Without z the points are 2-D.
+The axis order says which index changes slowest in the list.
+[design]
+For the coordinates of calibration boards, of measurement points on a flat specimen, or of positions where an interpolation is wanted. The order can be chosen because reshaping results back to a table only works when both sides use the same one; 'shape' is sent for that purpose.
+[in x]
+Values along x. Replaces the text box.
+[in y]
+Values along y. Replaces the text box.
+[in z]
+Values along z. Empty and not connected: a 2-D grid.
+[out grid_coords]
+The points, (N, 3) or (N, 2).
+[out grid_shape]
+Number of values along each axis in the chosen order, for example [ny, nx]; for reshaping per-point results to a table.

@@ -1,0 +1,17 @@
+[what]
+Keeps one table of named points and their image positions in up to six cameras. One row is one physical point; a cell is empty (NaN) when the camera does not see it. Each cell has a state: missing, automatic, suggested, confirmed, not visible.
+ArUco markers are found and matched between the cameras by their number; other points are clicked in each image.
+[design]
+Synchronisation, triangulation and tracking all assume that row k is the same physical point in every camera. Mistakes in this are hard to find later, so the names and the row order are managed in one place, checked by eye, and can be edited in a spreadsheet. Automatic detection never overwrites a point you placed yourself.
+[in img_*]
+Reference photo (usually photo 1) of this camera.
+[out pts_*]
+Positions in this camera, (N, 2), pixels; NaN = not seen. The rows are the same in all cameras.
+[out names]
+The N names of the points, in row order.
+[out table]
+All positions in one table, (N, 2 K): x and y of camera 1, x and y of camera 2, ...
+[out visible]
+(N, K), True where the point has a position in that camera.
+[out status]
+(N, K): 0 missing, 1 automatic, 2 suggested, 3 confirmed, 4 not visible.

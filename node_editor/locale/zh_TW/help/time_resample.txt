@@ -1,0 +1,28 @@
+#source: a5b11d9dbd5b
+Time Resample
+=============
+各相機不會在相同時刻拍照（例如一部每 1.992 s 一張，另一部每 2.002 s 一張）。這個 node 把每部相機追蹤的點沿時間內插到「一部」參考相機的照片時間，使每一列輸出都包含所有相機在同一時刻的點，可以進行三角測量。
+
+INPUT PINS 輸入
+  tracks：track set（來自 Camera Motion Correction，或直接來自 Surface Mesh Tracker）
+  t：(C_t, n) 每部相機的照片時間（s），來自 Common Timeline 的 't'（第 k 列 = 其 'names' 的第 k 部相機；照片編號 = 在照片資料夾中依自然順序的位置）
+  names：t 各列的相機名稱（Common Timeline 的 'names'）
+  cam_params：可不接，只有同步檢查需要
+OUTPUT PINS 輸出
+  img_pts_1..3：(S, C, N_i, 2) 每個輸入點組在參考時刻的點，每組一個：接到 Stereo Triangulation 的 img_pts（可接受這種時間序列）
+  grid_shape_1..3：由追蹤器的輸入原樣傳遞（供 xw_grid 使用）
+  t：(S,) 參考時刻（s）
+  t_rel：(S,) 同上，由第一個輸出時刻起算的秒數
+
+TIMES 時間
+  也可以用時間軸 CSV（Common Timeline 的 'Export CSV'：欄位 camera, photo, t）取代 t / names pins。相機依名稱對應（追蹤器的名稱取自照片資料夾名稱中 '__' 之前的部分）；'camera map' 可以指定對應：每部追蹤相機一行，填時間軸相機的名稱或列編號（1 = 第一列）。
+  參考相機：其追蹤照片決定輸出時刻。
+  Offsets：每部追蹤相機加到其時間上的時間差（s），用來修正小的同步誤差；同步檢查會建議數值。
+
+INTERPOLATION 內插
+  PCHIP（保持形狀的三次內插，不會過衝）或 linear。間隔超過 'max gap' 秒（暫停錄製）、緊鄰失敗的照片，或在相機追蹤照片範圍之外時，沒有數值（NaN）。
+  參考相機的每張照片都產生一個輸出時刻，不會遺漏。
+  錄製區段的第一張或最後一張照片，另一部相機常常有一側沒有照片，該相機在該處就沒有數值。'edge hold' > 0 時，若最近的照片在這麼多秒之內，就以該照片的值代替。試體在區段兩端靜止時，這樣做是正確的。
+
+SYNC CHECK 同步檢查（可省略）
+  對每部非參考相機改變其時間差（+- range，間隔 step），並量測三角測量的一致性：|dE| = 移動最快的那些點，其重投影誤差向量相對於第一個輸出時刻的變化。|dE| 中位數最小的時間差就是最佳同步；'Use suggested offsets' 會把它們複製到 offsets。

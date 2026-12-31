@@ -1,0 +1,23 @@
+#source: 81c5d8aee876
+Triangulation Error
+===================
+數部相機看到的點位在各相機的一條視線上。資料完美時各視線相交於一點，實際上則在很小的空間內互相錯開。3D 點放在使所有相機重投影誤差（px）平方和最小的位置；使用任意 2 部以上相機。這個 node 顯示剩餘的誤差。
+
+PER CAMERA 每部相機
+  reprojection error (px)：cv2.projectPoints(3D 點) - 量測點，附箭頭。相鄰箭頭方向相同 = 校正或同步誤差；方向隨機 = 追蹤雜訊。
+  ray misses the point by：在空間中的同一件事，即 3D 點與該相機視線的距離，單位為校正的單位（mm）。
+  shift without this camera：不使用該相機時 3D 點移動多遠（需要 3 部相機）。某相機的值遠大於其他相機，表示它與其他相機不一致，或深度只靠它決定。
+FOR ALL CAMERAS TOGETHER 所有相機合計
+  RMS reprojection error (px)
+  position uncertainty：1-sigma 橢球的最長半軸，由視線方向與像素雜訊求得。
+  largest ray angle (deg)：角度小則深度精度差。
+  cameras used：使用的相機數
+
+INITIAL ERROR 初始誤差
+  'remove initial error'：每一列都扣除各相機在初始狀態的重投影誤差。初始狀態：有接線時為 img_pts_0_1..3（Surface Mesh Matcher 的 imgPts），否則為所有相機都看得到表面的第一列。剩下的是試驗期間的變化，這才是影響位移的部分；固定的部分來自校正。關閉 = 包含校正誤差的完整誤差。
+  請注意，2 部相機可能彼此一致卻都不正確：只有 3 部以上才能充分互相檢查。
+
+3D VIEWS 3D 檢視
+  3D scene：相機、以物理量上色的表面點，以及到所選點的視線。
+  3D close-up：所選點周圍數 mm 寬的空間：每條視線一條線，最接近 3D 點處畫圓點，兩條視線中間畫小十字，以及 1-sigma 橢球（灰色）。表格列出每部相機的數值。
+  在 'photo' 或 'flat' 檢視中點擊（取最近的點），或輸入編號來選擇點。'3D window' 開啟可用滑鼠旋轉的檢視，其方向也會用於圖與影片。

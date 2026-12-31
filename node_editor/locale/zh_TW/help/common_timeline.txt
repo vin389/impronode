@@ -1,0 +1,74 @@
+#source: 7f7542d49f06
+COMMON TIMELINE 共同時間軸：所有相機使用同一個參考時間
+
+1. WHAT IT DOES 功能
+---------------
+多部相機拍攝同一個試驗。每部相機有自己的時鐘、手動啟動，並有各自的漏拍與暫停。這個 node 為每部相機的每張照片在「同一條」共同軸上定出時間，各相機才能結合使用（三角測量、不同視角比較）。
+
+每部相機都依相同規則處理，沒有針對個別相機的預設：
+  * 時鐘：相機看得到時鐘時（時間來自 Periodic ROI Sync，接到 t_k）使用這些時間，精度最高（通常 +-0.3 s）。
+  * 運動：看不到時鐘的相機依試體的「運動」定位。其運動訊號（例如照片中試體的位移）與時鐘相機的運動訊號比較，兩者最相似時的時間差與時鐘速率就是它的時間。每 2 s 一張照片時通常為 +-1 s。
+  * 檢查：同時有運動訊號的時鐘相機也會以運動定位，但只供比較："motion check" = 運動時間 - 時鐘時間。可看出兩種方法的一致程度，也就是沒有時鐘的相機由運動求得的時間能信任到什麼程度。
+時間零點為時鐘（以時鐘的秒數表示，例如 22:10:01 = 79801 s），或所選相機的某張照片（該處 t = 0）。
+
+2. QUICK START 快速開始
+--------------
+ 1. 每部相機一個 Photo Timestamp Refine（該相機的資料夾）。連接 t_est -> t_est_k、slot -> slot_k（k = 相機編號）。
+ 2. 看得到時鐘的相機：Periodic ROI Sync（slot / seg_id 來自 Refine node），其 t -> t_k。
+ 3. 運動：每部相機一個 Motion Signal node（相同資料夾，在試體上取一個方框），其 signal -> signal_k。
+ 4. 開啟 inspector：為相機命名，檢查表格（來源、第 0 張照片的時間、寬度、motion check）與圖，選擇時間零點，按 Apply。
+
+3. INPUTS 輸入
+---------
+  t_est_k：相機 k 照片的相對時間（Photo Timestamp Refine 的 t_est）：時間差正確，零點未知。
+  slot_k：每張照片的 slot（Photo Timestamp Refine 的 slot）：選用 "Relative time = slot line" 時，運動比對使用的時間為 t_est 對 slot 的直線（EXIF 時間最多會跳動約 1 s，slot 計數則是精確的）。
+  t_k：相機 k 的時鐘時間（Periodic ROI Sync 的 t）。可不接。
+  signal_k：相機 k 照片的運動（Motion Signal 的 signal，即試體的位移）。比例、偏移、正負號皆不限。可不接。
+  files_k：相機 k 的照片路徑（Photo Timestamp Refine 的 files）。可不接：用於顯示游標處的檔名，以及移動 / 複製照片（第 8 節）。
+至少接了 t_est_k 或 t_k 的相機才會使用。
+
+4. READING THE PLOTS 如何看圖
+--------------------
+  Aligned signals：每部相機一個座標軸，顯示以像素表示的運動訊號（Motion Signal 量測值；從背面拍攝的相機方向相反）對共同時間（秒）；0 = 最早開始的相機的第一張照片。時間軸正確時，所有曲線的反轉點（峰值）會在跟隨滑鼠的細十字線下對齊；各軸右上角：該相機最接近滑鼠時間的照片（檔名、編號、時間，以及與滑鼠的差距）。綠色 = 試體在移動（第 8 節）；左上角：該相機有多少張照片在綠色區段。"Photo markers" 在每張照片處畫點。底部的灰色刻度：沒有訊號值的照片（Motion Signal：分數低於 Min score），線在該處中斷。
+  Motion check：對每部以運動比對的相機，畫出各次擬合的時間減去該相機的時間。時鐘相機：運動 - 時鐘（應在 0 附近約 +-1 s 內散布；有斜率表示時鐘速率不同）。運動相機：每部參考相機一條線，其分散程度即為不確定度（陰影範圍）。
+  Times：每張照片的時間減去通過該相機第一張與最後一張照片的直線：暫停與漏拍呈階梯狀，漂移呈曲線；帶狀範圍為 t_lo .. t_hi。
+  滑鼠：拖曳 = 平移，滾輪 = 縮放（ctrl = 只有時間，shift = 只有數值），雙擊 = 整張圖。Aligned signals：拖曳綠色區段的邊緣（游標變成 <->），點擊區段可選取。
+
+5. PARAMETERS 參數
+-------------
+  Search +- (s)：運動相機的起點可與參考相機的起點相差多少。預設 1200。
+  Step (s)：該搜尋的粗略間隔。預設 1。
+  Smooth (photos)：訊號的移動中位數，去除追蹤突波（標靶短暫被遮住）。預設 5。
+  Fit clock rate / Rate +-：同時擬合相機時鐘的速率 s（t = a + s * 相對時間），範圍為 1 +- 此值。預設開啟，0.005。
+  Min |corr|：相關係數較小的擬合不使用。預設 0.8。
+  Agree (s)：相機與多部時鐘相機比對時，以重疊照片最多的擬合為主；與它相差超過此值的擬合不使用（較短的參考，例如在反覆試驗中只拍了 10 分鐘的相機，可能以很高的相關係數對到錯誤的循環）。預設 5。
+  Margin (s)：運動時間的上下限 t_lo / t_hi 為各擬合的範圍再放寬此值。預設 0.5（以運動檢查時鐘相機時看到的偏差）。
+  Relative time："slot line"（預設）或 "t_est as is"（見 slot_k）。
+  Reference zero：Clock，或 Photo（相機 + 照片編號 = t 0）。
+
+6. OUTPUTS 輸出
+----------
+  t, t_lo, t_hi：(C, N_max)，每部相機每張照片在參考軸上的時間；超過相機最後一張照片，以及無法定位的相機為 NaN。
+  t_1 .. t_6：同上，每部相機各一（供只接受單一相機的 nodes）。
+  names：相機名稱，每行一個。
+  frame_counts：每部相機的照片數。
+inspector 中的每項更改都只是預覽，按 Apply 才送到 pins。
+
+7. TROUBLESHOOTING 疑難排解
+------------------
+  * "no clock camera with a motion signal"：至少一部相機要同時有 t_k 與 signal_k。
+  * 運動相機的 |corr| 很低：訊號多半是雜訊或追蹤到其他東西（檢查 Aligned signals 與其 Motion Signal node）；在試體上另選較好的方框。
+  * 時鐘相機的 motion check 離 0 很遠（> 2 s）：其時鐘時間有誤（分鐘錨點、slot），或 Motion Signal 的方框不對。
+  * 時鐘相機的寬度顯示 0：其上下限在 Periodic ROI Sync 中。
+
+8. MOVING SEGMENTS AND PHOTOS 移動區段與照片
+----------------------------
+結構試驗中，試體會長時間停住（以便近距離觀察裂縫），這時拍的照片對影像分析沒有用處。這個 node 找出試體「移動」的區段，在 Aligned signals 中以綠色顯示（所有相機的時間相同，因為是同一條共同時間軸），並可依此移動或複製照片。
+  尋找方式：以一部相機的訊號（"Decided by"；auto = 最乾淨的訊號），計算 2 x Window + 1 張照片內訊號的範圍（max - min）；高於 Threshold = 移動（0 = 自動：靜止照片雜訊的 5 倍，至少 0.2 px）。範圍不會是負值，向上與向下移動都算。載重反向時（峰值）速度會通過 0，那裡的幾張照片看似靜止，因此短於 Min pause 的靜止時間會併入移動（真正的停載會持續數分鐘）。短於 Min move 的區段會刪除，每個區段兩側再加寬 Pad。邊緣位於照片之間。預設：window 3、threshold auto、min pause 30 s、min move 6 s、pad 2 s。只會自動尋找一次；"Detect again" 會依設定重新尋找（並取代你的更改）。
+  更改：拖曳邊緣（可在任何時間，包含兩張照片之間）。新增：在圖上 Shift + 拖曳涵蓋該時段，或 "+ Add segment"（圖上方與左側）在顯示範圍中央新增一個。刪除：點擊它（變深綠），再按 "Delete segment" 或 Delete 鍵；會先詢問。選取後可在左側輸入起點 / 終點（s）。重疊的區段會合併。區段的更改會立即保留（不需 Apply；它們不影響任何輸出 pin）：關閉 inspector 後仍在，並隨專案儲存（File > Save / Ctrl+S，在此 node 的 "segments" 中）。只有 node 還沒有任何區段時（新的 node）才會自動尋找。
+  照片：各相機顯示 "k of n photos in green"。接了 files_k 時，"Move / copy / link photos ..." 執行以下其中之一：
+        1. 把停住時的照片移到 <folder>_paused_photos
+        2. 把移動時的照片移到 <folder>_moving_photos
+        3. 把移動時的照片複製到 <folder>_moving_photos
+        4. 把移動時的照片連結到 <folder>_moving_photos（預設）：程式在該處看得到照片，但不占用磁碟空間，原檔也留在原處
+      其中 <folder> 為相機的照片資料夾，新資料夾建立在它旁邊。連結（4）：硬連結（同一個 NTFS 磁碟；同一檔案的第二個名稱，不需權限），否則為符號連結（指標；Windows 需要開發人員模式或系統管理員）。exFAT / FAT32 磁碟（許多外接硬碟）不能存放連結：node 會說明，並可改在 NTFS 磁碟上另選資料夾存放連結（<所選資料夾>/<相機資料夾>_moving_photos；只有符號連結可以指向其他磁碟）。執行前會列出要做的事並詢問；絕不覆寫（目的檔已存在時，在做任何事之前就停止），並在每個新資料夾寫入 photo_ops_log.csv（操作、來源、目的、時間），因此移動可以復原。移動之後，讀取該相機資料夾的 nodes 看到的照片會變少。

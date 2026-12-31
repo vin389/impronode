@@ -1,0 +1,35 @@
+[what]
+Computes 3D positions from the image points of two or more calibrated cameras. Every camera that sees a point gives two linear equations,
+  x (P3 . X) - (P1 . X) = 0 ,   y (P3 . X) - (P2 . X) = 0 ,   P = [R | t] ,
+with (x, y) the undistorted, normalised image point; the 3D point is their least-squares solution (DLT). It is then projected back into each photo; the distance to the measured point is the reprojection error.
+Two ways to connect: 'cam_params' and 'img_pts' for any number of cameras, or the separate pins ending in 1 and 2 for two cameras (cv2.triangulatePoints).
+[design]
+The reprojection error is given together with the position, because it is the only check of a 3D point that needs no other instrument: large errors mean wrong matches, bad synchronisation or a moved camera. A point that fewer than two cameras see becomes NaN instead of a guess. Give the points of the ORIGINAL photos; the distortion is removed here.
+[in cam_params]
+The cameras, one row each. With two cameras it can also replace the separate camera pins.
+[in img_pts]
+Image points of all cameras, (C, N, 2), or for S photos (S, C, N, 2); C in the order of cam_params; NaN = not seen.
+[in cmat1, cmat2]
+3 x 3 camera matrix of this camera.
+[in dvec1, dvec2]
+Distortion coefficients of this camera.
+[in rvec1, rvec2]
+Rotation vector of this camera, world to camera.
+[in tvec1, tvec2]
+Translation of this camera, world to camera.
+[in img_pts1, img_pts2]
+Image points in this camera, (N, 2), pixels; the same order in both cameras. Used in the two-camera way.
+[in grid_shape]
+[rows, columns] of a mesh whose points are given row by row; only for 'xw_grid'.
+[out xw]
+3D points in world coordinates, (N, 3) or (S, N, 3).
+[out reproj1, reproj2]
+The 3D points projected back into this camera, (N, 2).
+[out reprojerr1, reprojerr2]
+Projected minus measured point in this camera, (N, 2), pixels.
+[out reproj]
+The 3D points projected back into all cameras, same shape as img_pts.
+[out reproj_err]
+Projected minus measured points in all cameras, same shape as img_pts, pixels.
+[out xw_grid]
+The 3D points as a mesh, (S, rows, columns, 3), for Surface Fields. Needs grid_shape.

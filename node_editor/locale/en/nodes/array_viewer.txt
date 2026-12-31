@@ -1,0 +1,12 @@
+[what]
+Shows an array as a table with its shape, number type and statistics, and sends it on, optionally after:
+- choosing rows and columns with NumPy index text (":" = all, "0:10", "::2", "1,3");
+- reshaping;
+- converting to another number type.
+The array comes from the input pin or from a .npy / .npz file.
+[design]
+The place to check intermediate data, and at the same time to cut out the part the next node needs. Selecting a file as the source "freezes" the data: the graph after it can then be worked on without recomputing what comes before.
+[in array]
+The array to look at. Ignored while the source is 'From file'.
+[out array]
+The selected, reshaped and converted array. With the default settings it is the input unchanged.

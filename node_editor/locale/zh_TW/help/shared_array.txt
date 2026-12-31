@@ -1,0 +1,28 @@
+#source: 8673654ba26c
+Shared Array Node
+
+用途：
+- 把一個有名稱的 2 維 numpy 陣列（表格）當成專案的全域變數。專案中任何 node 都能依名稱讀寫，可以透過這個 node 的 pins，也可以在 Python 的 node 程式中使用 node_editor.shared_array_registry（get_array / set_array / set_row）。
+
+Inspector 設定：
+- Global name：在專案內不可重複，只能使用英文字母、數字與底線。名稱為空、含有不允許的字元，或與另一個 Shared Array 重複時，欄位會變成紅色。
+- Header：以逗號分隔的欄名，例如 "step, x, y"。作為 CSV 的標題列與試算表的欄標題。
+- Header query：在 Header 下方的欄位輸入欄名，檢查是否存在。右側的唯讀欄位會顯示 "<name>: column <N>"（從 1 起算），或 "<name> does not exist"。輸入時立即檢查（會去除前後空白）；查詢為空時清除結果。只有在查詢文字不是空的、且該名稱還不在 Header 中時，[Add] 按鈕才會啟用，按下後把該欄名附加到 Header。
+- Load CSV / Save CSV：載入的檔案第一列若全是數字，就當成資料（沒有標題）；否則當成標題列，資料從第二列開始。
+- Insert a new row after row N：在第 N 列（從 1 起算）後面插入一列空白（NaN）；留空則加在最後。
+- Delete row：刪除輸入的列號（從 1 起算）。
+- Insert a new column after column N：在第 N 欄（從 1 起算）後面插入一欄空白（NaN）；留空則加在最後。
+- Delete column：刪除欄名與輸入文字相符的欄（依 Header 的名稱查詢，不是依編號）。
+- Spreadsheet：可捲動的預覽與編輯表格。雙擊儲存格可編輯數值，拖曳欄的邊界可調整寬度。
+- Write log：唯讀，列出每次寫入的時間、node 名稱與列號。不會存入專案檔（標題與資料會）。
+
+Pins：
+- data [ARRAY，可不接]：要寫入的數值。
+- row [SCALAR，可不接]：列號，從 1 起算；不接則附加新的一列。
+- columns [STRING，可不接]：以逗號分隔的欄名，依位置對應資料，例如 "step, xi, xi_err"。有接線時，資料依「名稱」寫入，而不是依攤平後的位置：Header 中還沒有的欄會先附加為整欄 NaN；需要時表格會補上整列 NaN 直到目標列；然後只寫入該列中指定名稱的儲存格，新增的列或欄中其他儲存格都維持 NaN。沒有接線時，資料攤平後從目標列的第 1 欄起依位置寫入。
+- writer [STRING，可不接]：透過 pin 寫入時記在 Write log 的名稱，預設為 "(pin input)"。
+- array [ARRAY 輸出]：目前的整張表格。
+- count [SCALAR 輸出]：目前的列數。
+
+鍵盤快速鍵：
+Ctrl-H / Ctrl-h - 顯示這個說明視窗。

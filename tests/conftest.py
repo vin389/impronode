@@ -13,6 +13,12 @@ import tkinter.messagebox as _messagebox
 
 import pytest
 
+from node_editor import i18n
+
+# The tests compare English tooltips and help texts, whatever language the
+# developer has chosen in the program (nothing is written to the settings).
+i18n.set_language("en", save=False)
+
 _SHOW = ("showinfo", "showwarning", "showerror")
 _ASK = ("askyesno", "askokcancel", "askyesnocancel", "askretrycancel", "askquestion")
 

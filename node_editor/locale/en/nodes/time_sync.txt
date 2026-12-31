@@ -1,0 +1,17 @@
+[what]
+Finds how much the clock of a second record differs from that of the first, and corrects it:  t2_sync = t2 + shift.
+The best shift is the one for which x2, moved by it and interpolated at the times of x1, is most like x1. The difference is measured as RMSE or as 1 - correlation, on the values or on their first or second differences.
+[design]
+Two instruments that saw the same event rarely started at the same moment. Auto Align finds the rough shift by cross-correlation and Refine improves it to less than a sample; the slider lets you check by eye. Only Apply changes the output, so trying is safe. For many cameras use Multi-Camera Sync, Common Timeline or Fine Sync.
+[in t1]
+Times of the first record. Not connected: made from 'dt'.
+[in x1]
+Values of the first record, the reference.
+[in t2]
+Times of the second record. Not connected: made from 'dt'.
+[in x2]
+Values of the second record. It must contain the same event.
+[in dt]
+Sample interval, used for a record without its own times.
+[out t2_sync]
+t2 + the applied shift: the times of the second record on the clock of the first.

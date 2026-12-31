@@ -1,0 +1,41 @@
+#source: db8e01439cc4
+Surface Mesh Matcher
+====================
+量測「一個」表面（例如柱面、牆面）：在其名目平面上建立規則的節點網格，並自動找出每個節點在每部已校正相機中的影像點。連接方式：
+
+  Camera Calibration 2 'camParams' -> camParams
+  imgPts -> Triangulation 'imgPts'（使用相同的 camParams）
+  gridShape -> Triangulation 'gridShape'；Triangulation 'xwGrid' -> Structural Mesh Viewer 'pts'
+
+INPUT PINS 輸入
+  camParams：(C, 17 + n)，每部相機一列（世界座標系中的姿態）。
+  images：可不接，C 張影像（清單），例如來自 Image Sequence nodes，供日後的時間序列使用。沒有時 node 讀取 'Photos' 欄位的檔案（每部相機一個路徑，依 camParams 順序）。
+  files：可不接，C 個檔案路徑（清單），取代 Photos 欄位。
+
+SURFACE 表面（平面，世界單位，例如 mm）
+  原點 O，軸 e_u、e_v（e_v 會調整成垂直於 e_u）。平面上的點：O + u e_u + v e_v；e_n = e_u x e_v；w = 沿 e_n 的偏移。
+  預設：e_u = 世界 X，e_v = 世界 Z，因此 u = x、v = z，平面為 y = O_y（此時 w = -(y - O_y)）。
+  u range、v range、step：網格（列 = v，欄 = u）。網格應保持在表面的平坦部分（避開圓角與面之間的階差）。
+
+MATCHING 比對（見 node_editor/surface_mesh_engine.py）
+  每部相機的照片重新取樣到平面上（正射影像，每像素 'res' 世界單位）：在平面「上」的點於所有相機中重合，離開平面的點略有偏移。以參考相機中每個節點周圍的範本（寬 'template'），在其他相機 +- 'search' 範圍內搜尋（請設為真實表面與名目平面的預期偏移再加裕度，例如 20 + 10）。ZNCC >= 'min ZNCC' 時接受（次像素峰值）。
+  'refine plane'：以平面 w = a u + b v + c 擬合第一次的結果，再於該平面上重新比對（建議開啟）。
+  參考相機：'reference order'（相機編號從 1 起算，例如 '3 1 2'）中第一部能看到該節點、未被遮罩且有紋理的相機。
+  穩健性：重投影誤差 > 'max reproj' px 的相機會被排除（由最差者開始，且至少保留 3 部）；只有 2 部相機且誤差大的節點會被捨棄。
+
+MASKS 遮罩
+  Surface masks（「隨」表面移動，例如裝在上面的螺栓），以 u, v 表示：
+      circle u v r
+      rect u0 u1 v0 v1
+  Static masks（固定在影像中，例如表面前方不隨它移動的預力鋼棒 / 承壓板）：相機像素座標的多邊形，每行一個：<camera>: x1 y1 x2 y2 x3 y3 ...
+  可在預覽中繪製：'Draw static mask'，在影像中點選各角點，按右鍵封閉多邊形。節點的影像點落在某相機的 static mask 內時，比對時不使用該相機。
+  沒有遮罩的遮蔽通常會顯示為 'no match'（ZNCC 低）。
+
+OUTPUT PINS 輸出
+  imgPts：(C, N, 2) 影像點，NaN = 未使用 / 看不到
+  gridShape：(2,) = 網格的 [rows, cols]（N = rows x cols，逐列排列，列 = v 遞增，欄 = u 遞增）
+  uv：(N, 2) 節點的平面座標
+  objPts：(N, 3) 節點在（修正後的）名目平面上的世界座標
+  conf：(C, N) 每部相機的 ZNCC（1 = 參考相機）
+  status：(N,) 使用的相機數；0 = 沒有比對成功，-1 = surface mask，-2 = 沒有相機能看到且有紋理
+  xw：(N, 3) 本 node 自己的三角測量結果（供檢查；Triangulation node 由 imgPts 會得到相同結果）

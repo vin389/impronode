@@ -1,0 +1,34 @@
+[what]
+Removes lens distortion from an image and / or from points, so that straight lines are straight again and the picture follows the pinhole model.
+For every pixel of the corrected image the normalised position (x, y) is computed from the new camera matrix; the distortion model
+  x_d = x (1 + k1 r^2 + k2 r^4 + ...) + tangential terms
+gives the place in the original photo, and the pixel is read there. Points go the opposite way, by iteration (cv2.undistortPoints), and come out in pixels of the corrected image.
+[design]
+Images and points use the same new camera matrix, so corrected points lie exactly on their features in the corrected image. The lookup tables (method B) are kept while the camera stays the same, because a series has thousands of photos of one camera. How much black border to accept is a matter of taste: alpha.
+Do not undistort twice: triangulation and pose nodes that take the distortion coefficients want the ORIGINAL image points.
+[in cam_params]
+All parameters of the camera in one vector (camParams). Separate pins below win over it.
+[in cmat]
+3 x 3 camera matrix. Needed unless cam_params is connected.
+[in dvec]
+Distortion coefficients (4, 5, 8, 12 or 14). Needed unless cam_params is connected.
+[in image]
+Image to correct.
+[in points]
+Points to correct, (N, 2) in pixels of the original image.
+[in new_cmat]
+Camera matrix of the corrected image, when the inspector is set to take it from the pin.
+[in new_img_size]
+Size [width, height] of the corrected image, when the inspector is set to take it from the pin.
+[out image_out]
+The corrected image.
+[out points_out]
+The corrected points, in pixels of the corrected image.
+[out new_cmat_out]
+The camera matrix of the corrected image. Use it, with zero distortion, for everything that is computed from the corrected image.
+[out roi]
+Rectangle [x, y, w, h] that contains only valid pixels, for cropping.
+[out map1]
+Lookup table for x (method B), for a Remap node.
+[out map2]
+Lookup table for y (method B).

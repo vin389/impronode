@@ -1,0 +1,12 @@
+[what]
+Splits a 4 x 4 rigid transformation into the form OpenCV uses:
+  r44 = [ R  t ; 0 0 0 1 ]   gives   tvec = t   and   rvec = Rodrigues(R)
+rvec points along the rotation axis; its length is the angle in radians.
+[design]
+4 x 4 matrices are easy to multiply and invert, while OpenCV functions want rvec and tvec. This node and VecsToR44 change between the two. For a camera, the matrix must be the one from world to camera coordinates.
+[in r44]
+The 4 x 4 matrix; its upper left 3 x 3 part must be a rotation.
+[out rvec]
+Rotation vector (3, 1), radians.
+[out tvec]
+Translation (3, 1), in the unit of the matrix.

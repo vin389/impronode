@@ -1,0 +1,31 @@
+[what]
+Gives every photo of up to six cameras a time on one common axis.
+- A camera that sees the clock uses the clock times.
+- A camera without a clock is placed by the motion of the specimen: start a and clock rate s are found for which its motion signal is most like that of a clock camera,
+  t = a + s * relative time ,   maximise | correlation( signal_k(t), signal_reference(t) ) |
+Clock cameras with a motion signal are placed in this way too, only to compare: this shows how good the motion times are.
+The node can also find the times when the specimen moves (range of the signal over a few photos above a threshold) and sort the photos by them.
+[design]
+Every camera has its own clock, start, pauses and missed photos, and usually not all can see a common clock. The movement is an event that all of them see. The absolute value of the correlation is used, since a camera on the other side sees the motion mirrored. No camera has fixed settings: what is connected decides how it is treated. Limits t_lo and t_hi go with each time, and the result can be refined with Fine Sync.
+[in t_est_*]
+Relative times of the photos of this camera, from Photo Timestamp Refine; correct differences, unknown zero.
+[in slot_*]
+Number of the shot of each photo, counted with missed shots, from Photo Timestamp Refine.
+[in t_1, t_2, t_3, t_4, t_5, t_6]
+Clock times of this camera, from Periodic ROI Sync. Leave open if the camera sees no clock.
+[in signal_*]
+Movement of the specimen in this camera, one value per photo, from Motion Signal.
+[in files_*]
+Photo paths of this camera; for file names in the plots and for moving or copying photos.
+[out t]
+Time of every photo of every camera, (C, N), seconds; NaN after the last photo of a camera.
+[out t_lo]
+Lower limit of each time, same shape.
+[out t_hi]
+Upper limit of each time, same shape.
+[out names]
+Names of the cameras, one per line.
+[out frame_counts]
+Number of photos of each camera.
+[out t_1, t_2, t_3, t_4, t_5, t_6]
+The times of this camera alone, (N,).

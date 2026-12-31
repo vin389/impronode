@@ -160,3 +160,33 @@ reworked.
 * File > Find Missing Files... (`missing_paths_ui.py`) lists the paths of all
   nodes that do not exist and replaces a folder in all of them after a check.
 * Test: `tests/test_project_paths.py`.
+
+## 8. Tooltips and help in several languages
+
+* Help > Language of Tooltips and Help switches them (English, Traditional
+  Chinese). **Only** tooltips and help texts are translated. Node names, pin
+  names, labels, buttons and messages stay English: they are identifiers,
+  like variable names. Modules: `i18n.py`, `node_help.py`, `tooltip.py`.
+* Write tooltips and `HELP_TEXT` in English in the code, as always; the
+  translation is looked up when the text is shown. Never put a translation
+  into a node, and never compare or store a translated text.
+* For every new or changed text add the translation under `node_editor/locale/`
+  (UTF-8):
+  * `<lang>/tooltips.json`: `"exact"` {English: translation}; a tooltip made
+    with values (f-string) goes into `"templates"`, with `{0}` `{1}` ... for
+    the values. A changed English tooltip is a new key; delete the old one.
+  * `<lang>/help/<NODE_TYPE>.txt`: translation of `HELP_TEXT`. Its first line
+    `#source: <hash>` names the English version; after updating the
+    translation, change it to the hash the test prints. Numbered headings keep
+    their English words (`4. READING THE PLOTS ...`): buttons jump to them.
+  * `<lang>/nodes/<NODE_TYPE>.txt`, **also for `en`**: `[what]` (mathematics,
+    logic, geometry, data), `[design]` (why, when to use), and `[in name]` /
+    `[out name]` for every pin. Shown by right-click on a node > Help...
+* Show help in an inspector with `i18n.insert_help(text_widget, HELP_TEXT,
+  self.NODE_TYPE)`, or open the whole window with
+  `node_help.show_node_help(parent, self)`.
+* Traditional Chinese uses the words common in Taiwan (影像, 影格, 矩陣, 列 =
+  row, 欄 = column, 預設, 滑鼠); "Recommended / Too small / Too large" =
+  建議 / 太小 / 太大.
+* A text without a translation is shown in English.
+* Test: `tests/test_i18n.py` lists every missing or outdated translation.

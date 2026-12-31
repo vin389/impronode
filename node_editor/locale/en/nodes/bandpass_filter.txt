@@ -1,0 +1,18 @@
+[what]
+Keeps or removes a range of frequencies. The spectrum of the signal is multiplied by a response H(f) between 0 and 1 and transformed back:
+  filtered = IFFT( H(f) * FFT(signal) )
+Low-pass keeps what is below the high cutoff, High-pass what is above the low cutoff, Band-pass what is between them, Band-stop everything else.
+[design]
+Filtering in the frequency domain shifts nothing in time (zero phase): peaks stay where they are, which matters when signals of several cameras or sensors are compared. The ends are extended by mirroring before the filter, to reduce edge effects. The inspector shows signal, spectrum and H(f) together; only Apply changes the output.
+[in dt]
+Time between two samples. Used when 't' is not connected.
+[in t]
+Sample times, shape (nt,); dt is their median spacing. The filter is exact for equal spacing only.
+[in signal]
+One signal (nt,), or several with the same time axis (ns, nt); each row is filtered separately.
+[out dt]
+The time step that was used.
+[out t]
+The time axis: the input 't', or one made from dt.
+[out signal]
+The filtered signal, same shape as the input.

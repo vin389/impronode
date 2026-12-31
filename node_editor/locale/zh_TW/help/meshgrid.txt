@@ -1,0 +1,59 @@
+#source: d360bccc0a83
+Meshgrid Node
+=============
+
+PURPOSE 用途
+-------
+產生與座標軸對齊的 3D（或 2D）格網座標，等同於：
+
+    xx, yy, zz = np.meshgrid(x, y, z, indexing='ij')
+    grid_coords = np.column_stack([xx.ravel(),
+                                   yy.ravel(),
+                                   zz.ravel()])
+
+z 為空或沒有接線時以 2D 模式運作，輸出 (N, 2) 而不是 (N, 3) 陣列。
+
+INPUT PINS 輸入
+----------
+x    ARRAY（可不接）
+     x 軸取樣位置的 1 維浮點陣列。有接線時，pin 的值取代 inspector 的文字框。
+
+y    ARRAY（可不接）
+     y 軸取樣位置的 1 維浮點陣列。同樣以 pin 優先。
+
+z    ARRAY（可不接）
+     z 軸取樣位置的 1 維浮點陣列。2D 模式請不要接線並留空。
+
+OUTPUT PINS 輸出
+-----------
+grid_coords  ARRAY
+     3D 模式形狀為 (N, 3)，2D 模式為 (N, 2)。
+     N = x.size * y.size            （2D）
+     N = x.size * y.size * z.size   （3D）
+     各列的順序依選定的軸順序：
+       預設：(x, y, z)，x 變化最慢、z 最快
+       Matlab/xy 樣式：(y, x, z)
+
+grid_shape   ARRAY
+     符合選定軸順序的整數陣列，例如 [nx, ny, nz] 或 [ny, nx, nz]。可在下游 nodes 中把 grid_coords 重塑回格網結構。
+
+INSPECTOR SETTINGS 設定
+------------------
+X / Y / Z 文字框
+     接受兩種寫法：
+       直接列出數值：-30  -20  -10  0  10  20  30
+       數列：start:step:end（例如 -30:10:30）
+             start:end（step 預設為 1.0）
+     2D 模式請把 Z 留空。
+
+Axis order
+     (nx, ny, nz) ('ij')：預設，科學 / 工程常用順序
+     (ny, nx, nz) ('xy' / Matlab 樣式)：影像 / 繪圖順序
+     (nx, nz, ny)
+     (nz, nx, ny)
+     (ny, nz, nx)
+     (nz, ny, nx)
+
+KEYBOARD SHORTCUT 鍵盤快速鍵
+-----------------
+Ctrl-H / Ctrl-h：顯示這個說明視窗。

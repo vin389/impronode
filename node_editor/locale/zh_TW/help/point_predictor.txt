@@ -1,0 +1,86 @@
+#source: 2a41c11e1366
+Point Predictor Node
+====================
+
+PURPOSE 用途
+-------
+保留 N×2 點位觀測的滾動歷史，每次呼叫時輸出這些點在「下一個」時間步的預測位置。
+
+時間關係：
+  第 t 次：收到 xi(t)      ->  輸出 xi_guess(t+1)
+  第 0 次：沒有歷史        ->  xi_guess(1) = xi(0)（退回最簡單的做法）
+  第 1 次：有 1 步歷史     ->  xi_guess(2) = 可行時使用線性
+  第 t≥2 次：歷史足夠      ->  使用選定的演算法
+
+預期用法：把 xi_guess(t+1) 送入 FeedbackBuffer，再由它的輸出提供 OpticalFlowLK node 的 prev_pts pin。這讓追蹤器有更好的起始搜尋位置，減少快速移動或雜訊較大的軌跡的漂移。
+
+INPUT PINS 輸入
+----------
+points   ARRAY（必接）
+         形狀 (N, 2) float64，N 個追蹤的 2D 影像點。呼叫之間 N 改變時，歷史會清除並以新的 N 重新開始。
+
+reset    TRIGGER（可不接）
+         任何新的觸發值都會清除歷史並重設預測器狀態。可接到 LoopNode 的 advance pin 或 TriggerSourceNode，在批次之間重設。
+
+OUTPUT PINS 輸出
+-----------
+predicted   ARRAY
+         形狀 (N, 2) float64，「下一個」時間步的預測位置。
+
+confidence  ARRAY
+         形狀 (N,) float64，範圍 [0, 1]，表示每個點預測的可靠程度。
+           0.0  沒有歷史，輸出就是輸入
+           0.5  有一步先前資料，改用線性
+           1.0  歷史足夠使用選定的演算法
+         下游 nodes 可在送入 OpticalFlowLK 前，用它濾除不可靠的預測。
+
+PREDICTION ALGORITHMS 預測演算法
+---------------------
+歷史不足時，所有演算法都會自動改用較簡單的做法：
+  0 步先前資料  ->  xi_guess = xi(t)        （confidence 0.0）
+  1 步先前資料  ->  xi_guess = 線性         （confidence 0.5）
+  k 步先前資料  ->  使用選定的演算法        （confidence 1.0）
+
+Last known（0 階）
+  xi_guess(t+1) = xi(t)
+  confidence 一律在 0.5 以下。適合作為基準比較。
+
+Linear extrapolation（1 階）[預設]
+  xi_guess(t+1) = 2·xi(t) - xi(t-1)
+  假設等速度。最適合平滑、緩慢的運動。
+
+Polynomial extrapolation（d 次）
+  以最近 (d+1) 個觀測擬合 d 次多項式，並向前推算一步。d=1 與線性相同；d=2 加入等加速度；d=3 加入急動度。
+  注意：次數越高越會放大雜訊。對含雜訊的追蹤資料，很少比線性好。
+
+Exponential velocity smoothing
+  以 IIR 濾波器平滑每一格的速度：
+    v̂(t) = α·(xi(t)-xi(t-1)) + (1-α)·v̂(t-1)
+    xi_guess(t+1) = xi(t) + v̂(t)
+  α=1.0 等於線性；α→0 則速度固定在最初的估計值。常用 0.3 – 0.7。
+
+Kalman filter（等速度模型，純 NumPy）
+  狀態：[x, y, vx, vy]，以等速度動態模型預測一步。量測模型：觀測 [x, y]。
+  參數：
+    Process noise Q_pos：位置的過程雜訊變異數
+    Process noise Q_vel：速度的過程雜訊變異數
+    Measurement noise R：觀測雜訊變異數
+  每個點一個濾波器；清除歷史時狀態重設。
+  未來改進：由光流的 status/error 陣列估計每點的 R，而不是固定值。
+  未來改進：以 cv2.KalmanFilter 進行 GPU 加速的大量點追蹤（例如數千點）。
+
+INSPECTOR SETTINGS 設定
+------------------
+Algorithm         從上述五種方法選擇。
+Poly degree       多項式外插的次數（1–5）。
+EMA alpha         指數平滑的權重（0–1）。
+Kalman Q_pos      位置過程雜訊（預設 1e-2）。
+Kalman Q_vel      速度過程雜訊（預設 1e-3）。
+Kalman R          量測雜訊（預設 1e-1）。
+Max history       最多保留的歷史步數，更早的會捨棄。
+Preview point     時間序列圖中要顯示的點編號（從 0 起算）。
+Reset 按鈕        立即清除所有歷史。
+
+KEYBOARD SHORTCUT 鍵盤快速鍵
+-----------------
+Ctrl-H / Ctrl-h：顯示這個說明視窗。

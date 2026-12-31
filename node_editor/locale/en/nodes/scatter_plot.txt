@@ -1,0 +1,7 @@
+[what]
+Draws up to four curves with matplotlib. The x and y of each curve are NumPy expressions of the arrays at the pins, called c1 ... c4; by default curve k uses the first two columns of ck. Points may also be typed in a text box.
+Axes can be linear or logarithmic; markers, lines, grid and legend can be set.
+[design]
+An expression per axis means that a difference, a unit conversion or a column of another array can be plotted without extra nodes. The node also writes the complete matplotlib program for the figure, so that a plot made here can be taken over into a paper script and refined there.
+[in curve*]
+An array for plotting, called c1 ... c4 in the expressions. Usually shape (n, 2): x and y; any shape works with a fitting expression.

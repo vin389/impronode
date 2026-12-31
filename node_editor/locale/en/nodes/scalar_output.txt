@@ -1,0 +1,6 @@
+[what]
+Shows the number that arrives, on the node itself. It changes nothing and has no output.
+[design]
+A quick look at a value in the middle of a graph (a count, an error, a frame number). To look at arrays use Array Viewer; for any other object use Generic Display.
+[in value]
+The number to show.

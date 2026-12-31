@@ -1,0 +1,26 @@
+#source: e0f5d8417b4d
+Surface Mesh Tracker
+====================
+在每部相機的照片中，追蹤最多 3 個點組的網格點（例如試體的三個表面，各來自一個 Surface Mesh Matcher）。結果接到 Camera Motion Correction 與 Time Resample。
+
+INPUT PINS 輸入
+  img_pts_1..3：(C, N, 2)，各點組的初始影像點，每部相機一列（camParams 順序），NaN = 看不到。來自 Surface Mesh Matcher 的 imgPts。
+  grid_shape_1..3：(2,)，各點組的 rows, cols（Matcher 的 gridShape）：啟用相鄰點檢查。
+OUTPUT PIN 輸出
+  tracks：track set（dict），包含每部相機追蹤的照片、點 (S, N, 2)、比對品質與狀態（見 engine 模組）。
+
+PHOTOS 照片
+  資料夾，每行一個，依 camParams 順序（'-' = 不追蹤該相機）。照片依檔名的自然順序，與 Photo Timestamp Refine 及 Common Timeline 的編號順序相同，因此照片編號與共同時間軸一致。Frames：'all'，或從 1 起算的範圍 '1300:1400'、'1:1563:2'（一行用於所有相機，或每部相機一行）。Reference photo：初始點所屬的照片（1 = 第一張；一個值，或每部相機一個）。相對路徑以專案資料夾為準。
+
+METHOD 方法
+  所有範本都取自參考照片（固定參考：誤差不會累積）。每張照片的搜尋從該點在前一張照片的位置開始，因此 'search' 只需涵蓋兩張照片之間的移動；第一張照片使用較大範圍的粗搜尋。比對方式：由粗到細的影像金字塔、ZNCC（TM_CCOEFF_NORMED）、次像素拋物面峰值。
+  關鍵影格（key ZNCC > 0）：比對品質低於此值的點，會從該照片取得新的範本；裂縫使表面改變時有用。
+  相鄰點檢查：位移與 8 個相鄰網格點相差超過 'neighbour tol' px 的點，會在相鄰點預測的位置附近重新搜尋；仍然不對則該照片為 NaN。
+  Matching：'template' 直接使用範本比對的結果，範本只會平移，不旋轉也不變形。'affine' 與 'quadratic' 會再以隨表面變形的子區精修每次比對：affine = 旋轉與應變；quadratic = 另外包含彎曲，適用於挫屈的鋼板（另外兩種會低估挫屈的頂點）。quadratic 在平坦區域雜訊較大。精修失敗時保留範本比對的結果。兩者都需要 Python 套件 numba，且花費時間較長。
+  各相機在平行的執行緒中執行。'processes' > 1 可快數倍：把每部相機的照片切成數段同時追蹤。結果相同（每張照片都與參考照片比對），但 'first search' 必須涵蓋整個試驗的最大移動量。各段接合處的照片會追蹤兩次，並回報差異。
+
+RUN / RESULT 執行與結果
+  Run 在背景開始追蹤（有進度視窗；Cancel 會保留已完成的照片）。結果每 200 張照片以及結束時存到結果檔（預設在專案旁：<project>__<node>__tracks.npz），開啟專案時會重新載入。Resume 接續只完成一部分的結果。專案只儲存檔名。
+
+PREVIEW 預覽
+  Camera / photo：在該照片上顯示追蹤的點。綠 = 追蹤成功，黃 = 經相鄰點檢查修正，紅 = 該照片中失敗。

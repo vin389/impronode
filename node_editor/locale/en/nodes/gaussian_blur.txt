@@ -1,0 +1,18 @@
+[what]
+Smooths an image: each pixel becomes a weighted mean of its neighbourhood, with weights that follow a bell curve,
+  w(dx, dy) ~ exp( -dx^2 / (2 sigmaX^2) - dy^2 / (2 sigmaY^2) )
+taken over ksize x ksize pixels (cv2.GaussianBlur).
+[design]
+Reduces noise before tracking or feature detection, at the price of fine detail. Values can be set on the node; a connected pin replaces the value on the node, so a parameter can be varied by the graph.
+[in image]
+The image, grey or colour.
+[in ksize]
+Size of the neighbourhood in pixels, an odd number. About 6 sigma + 1 covers the whole bell curve; larger only costs time, much smaller cuts it off.
+[in sigma_x]
+Width of the bell curve in x, pixels. Larger = stronger smoothing.
+[in sigma_y]
+Width in y; 0 = the same as sigmaX.
+[in border]
+How pixels beyond the image edge are made up, as an OpenCV number; 4 = mirrored (REFLECT_101).
+[out image]
+The smoothed image, same size and type.

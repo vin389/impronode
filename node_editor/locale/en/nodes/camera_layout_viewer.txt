@@ -1,0 +1,26 @@
+[what]
+Draws up to two calibrated cameras in the 3D world, as pyramids, together with reference grids. From the extrinsics Xc = R X + t it computes
+  camera centre  C = -R^T t ,   camera axes = columns of R^T (right, down, forward)
+and the pyramid from the real image corners, so an off-centre principal point shows as a skewed pyramid.
+[design]
+A calibration can have small errors and still be wrong, for example mirrored, or in other units. A look at where the cameras stand and what they point at finds such mistakes at once. The pyramid's size is only for display; the distortion coefficients are accepted but not used here.
+[in cam_params]
+The cameras, one row each (camParams); the separate pins win over it.
+[in img_size1, img_size2]
+Image size [width, height] of this camera in pixels. Without it the camera is not drawn.
+[in cmat1, cmat2]
+3 x 3 camera matrix of this camera; gives the shape of the pyramid.
+[in dvec1, dvec2]
+Distortion coefficients of this camera. Not used for the drawing.
+[in rvec1, rvec2]
+Rotation vector of this camera, world to camera.
+[in tvec1, tvec2]
+Translation of this camera, world to camera.
+[out cam1_pos, cam2_pos]
+Centre of this camera in world coordinates, (3,).
+[out cam1_axes, cam2_axes]
+Axes of this camera in world coordinates, (3, 3); the columns are right, down and forward.
+[out grid_points]
+All points of the reference grids, (N, 3).
+[out n_cameras]
+How many cameras could be drawn.

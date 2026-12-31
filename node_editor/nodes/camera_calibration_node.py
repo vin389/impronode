@@ -51,6 +51,7 @@ from node_editor.video_frame_dialog import ask_video_frame
 from node_editor.video_frame_reader import VIDEO_EXTS
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip, set_tooltips_enabled, tooltip_toggle_var
 from node_editor.ui_style import apply_notebook_tab_style
 
@@ -5990,7 +5991,7 @@ class CameraCalibrationNode(BaseNode):
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", self.HELP_TEXT)
+        insert_help(txt, self.HELP_TEXT, self.NODE_TYPE)
         txt.configure(state="disabled")
         top.bind("<Escape>", lambda _e: top.destroy())
         self._help_popup = top

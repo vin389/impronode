@@ -1,0 +1,32 @@
+[what]
+Follows points from one image to the next with the pyramidal Lucas-Kanade method (cv2.calcOpticalFlowPyrLK). For every point it looks for the movement d that makes the small window around it equal in both images:
+  minimise  sum over the window of  ( I1(x) - I2(x + d) )^2
+The solution is improved step by step, first on small, then on larger versions of the images, so that movements larger than the window can be found.
+[design]
+Fast and precise for small movements and good texture. It assumes that the window only shifts; for strongly deformed or large patterns, or huge movements, see Template Match and Mesh Template Track. The node works on a trigger, because the two images and the points do not arrive at the same moment.
+[in prev_img]
+The image in which the points are known.
+[in next_img]
+The image in which they are searched.
+[in prev_pts]
+The points in the first image, (N, 2), pixels.
+[in next_pts]
+Guessed positions in the second image, (N, 2). Used when 'flags' contains 4.
+[in win_size]
+Window [width, height] in pixels.
+[in max_level]
+Highest pyramid level; 0 = full resolution only. Each level doubles the movement that can be followed.
+[in criteria]
+When to stop: [type, number of iterations, epsilon in pixels].
+[in flags]
+OpenCV options as a sum: 4 = use the guess, 8 = other error measure.
+[in min_eig_threshold]
+Smallest texture strength; weaker points are marked as lost.
+[in trig]
+Compute once per new event. If an input is still missing, the event waits for it.
+[out next_pts]
+The points in the second image, (N, 2).
+[out status]
+1 = found, 0 = lost, (N,).
+[out err]
+Mean difference of the two windows of each point, (N,); large values are suspicious.

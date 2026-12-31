@@ -36,6 +36,7 @@ from node_editor.photo_time_engine import (
 )
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip, add_tooltips_by_text
 
 _HELP_TEXT = """
@@ -1843,11 +1844,7 @@ class PhotoTimestampRefineNode(BaseNode):
             txt.configure(yscrollcommand=vsb.set)
             vsb.pack(side="right", fill="y")
             txt.pack(fill="both", expand=True)
-            txt.insert("1.0", _HELP_TEXT)
-            # section headings in bold, so the long text is easy to scan
-            txt.tag_configure("heading", font=("Courier", 10, "bold"), foreground="#1f4e8c")
-            for m in re.finditer(r"^\d+\. [A-Z].*$", _HELP_TEXT, flags=re.M):
-                txt.tag_add("heading", f"1.0+{m.start()}c", f"1.0+{m.end()}c")
+            insert_help(txt, _HELP_TEXT, self.NODE_TYPE)
             txt.configure(state="disabled")
             tk.Button(body, text="Close", font=("Arial", 9), command=popup.destroy).pack(anchor="e", pady=(8, 0))
             popup.bind("<Escape>", lambda _e: popup.destroy())

@@ -1,0 +1,12 @@
+[what]
+Tracks a list of points through a whole photo series by itself and sends one row of results per photo. The method is pyramidal Lucas-Kanade optical flow. The reference photo of photo k is
+  photo 1 (period 0),  photo k-1 (period 1),  or the last of 1, 1+p, 1+2p, ... (period p).
+A lost point stays NaN from then on.
+[design]
+Everything in one node: the quickest way from a folder of photos to tracks, without a loop in the graph. The period is a compromise: a fixed reference has no drift but loses the pattern when it changes much; the previous photo always looks similar, but its small errors add up. The work runs in the background and can be paused.
+[out row_data]
+Results of one photo, (4 N + 2,): x, y of the N points; N status values; N errors; number of the reference photo; number of this photo. Collect them with Array Accumulator.
+[out row_done]
+One event per finished photo.
+[out all_done]
+One event when the series is finished or was stopped.

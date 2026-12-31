@@ -1,0 +1,14 @@
+[what]
+Follows the mesh points of up to three surfaces through all photos of all cameras. Every point has a template cut from the reference photo. In each photo it is searched around the position of the previous photo, coarse to fine, by normalised correlation (ZNCC). On request the match is refined by a subset that also rotates and stretches (affine) or bends (quadratic) with the surface:
+  minimise  sum over the subset of ( f(x) - a g(W(x; p)) - b )^2
+A point whose movement does not fit its neighbours is searched again.
+[design]
+A test has thousands of photos per camera, so tracking is done once, in the background, several photos at a time, is written to a file at intervals, and can be resumed. All templates come from the same reference photo, therefore errors do not add up over the test. The output is a "track set" that keeps photo numbers, positions and quality together. Camera movement and time are treated afterwards by Camera Motion Correction and Time Resample.
+[in img_pts_1]
+Start positions of the first surface, (C, N, 2), one row per camera, from Surface Mesh Matcher.
+[in img_pts_2, img_pts_3]
+Start positions of a further surface, (C, N, 2).
+[in grid_shape_*]
+[rows, columns] of this surface; needed for the check against the neighbours.
+[out tracks]
+Track set: for each camera the photo numbers and files, positions (S, N, 2), match quality and status. NaN = not found in that photo.

@@ -1,0 +1,6 @@
+[what]
+Sends one number typed on the node. The text is read as a decimal number (float); text that is not a number counts as 0.
+[design]
+Use it for a parameter that several nodes share, or that you want to see and change directly on the canvas (a start index, a threshold, a time step), instead of opening each node's inspector. Changing the number recomputes the nodes after it.
+[out value]
+The typed number, as a float.

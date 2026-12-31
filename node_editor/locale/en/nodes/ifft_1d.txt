@@ -1,0 +1,19 @@
+[what]
+Rebuilds a signal from a one-sided spectrum, the inverse of FFT (1D): the magnitudes are brought back to the FFT's own scaling, combined with the phases to complex numbers, and transformed back.
+A one-sided spectrum with m values belongs to n = 2 (m - 1) samples (even) or n = 2 m - 1 (odd); choose which.
+[design]
+Put your own processing between FFT (1D) and this node, such as setting some frequencies to zero, and see the result in time. A window or the removal of the mean done in the FFT node is not undone here, because the spectrum does not say that it was done.
+[in dt]
+Time between two samples of the result. Used when 'freq' is not connected.
+[in freq]
+The frequencies of the spectrum; dt follows from their spacing. Has priority over 'dt'.
+[in magnitude]
+One-sided amplitudes, as from FFT (1D).
+[in phase]
+Phases in radians, same length as 'magnitude'.
+[out dt]
+Time step of the rebuilt signal.
+[out t]
+Sample times, starting at 0.
+[out signal]
+The rebuilt signal.

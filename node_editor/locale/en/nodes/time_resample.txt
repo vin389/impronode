@@ -1,0 +1,23 @@
+[what]
+Brings the tracks of all cameras to the same moments. Every camera's positions are interpolated along time to the photo times of one reference camera:
+  p_c(t_k) = interpolation of the track of camera c at t_k + offset adjustment
+with PCHIP (a cubic that does not overshoot) or straight lines. No value is made up across a pause, next to a lost photo, or outside the record.
+[design]
+Triangulation needs all cameras at the same time, but they take their photos at different moments. The positions, not the photos, are interpolated, because movement between two photos is smooth and small. One camera with a good clock is the reference, so its positions stay as measured.
+'edge hold': the first and last photo of a recording segment often has no neighbour in another camera, and that camera would drop out there; in a two-camera set this loses the time completely. With edge hold the nearest photo is used instead, if it is close enough. This is right while the specimen stands still.
+[in tracks]
+Track set, from Camera Motion Correction or Surface Mesh Tracker.
+[in t]
+Photo times per camera, (C_t, n), seconds, from Common Timeline or Fine Sync.
+[in names]
+Camera names of the rows of 't'; used to match them with the track set.
+[in cam_params]
+The cameras; only needed for the sync check.
+[out img_pts_1, img_pts_2, img_pts_3]
+Positions of this surface at the common times, (S, C, N, 2), pixels; NaN = no value. Connect to Triangulation.
+[out grid_shape_*]
+[rows, columns] of this surface, passed on.
+[out t]
+The common times, (S,), seconds on the common time axis.
+[out t_rel]
+The same, from the first output time.

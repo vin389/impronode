@@ -1,0 +1,20 @@
+[what]
+持續累加收到的數字：sum = v1 + v2 + ... + vn，並記錄加了幾次、最後加的是多少。
+何時累加由 'trigger' pin 決定：
+- 有接 trigger：每個新的觸發事件只加一次 'value'，期間 node 被重算幾次都不影響；
+- 有接 trigger 但沒接 'value'：每個事件算 1，因此可當作事件計數器；
+- 沒接 trigger：node 每計算一次就加一次 'value'。
+[design]
+在資料流程圖中，node 可能因為與新資料無關的原因而重算。把累加動作綁在觸發事件上，算的才是「事件」而不是「重算次數」。inspector 會列出累加過的歷史數值。
+[in value]
+要累加的數字。當作事件計數器使用時可以不接。
+[in trigger]
+每收到一個新事件就加一次 'value'（通常接 Batch Runner 每一步的 trigger，或其他 node 的 'done' 輸出）。
+[in reset]
+收到新事件時，總和與次數歸零，並清除歷史紀錄。
+[out sum]
+上次歸零之後所有數字的總和。
+[out count]
+上次歸零之後累加的次數。
+[out last]
+最近一次累加的數字。

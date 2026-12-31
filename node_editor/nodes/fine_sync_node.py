@@ -25,6 +25,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.job_progress import run_job
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.node_help import show_node_help
 from node_editor.tooltip import add_tooltip
 from node_editor.tracking_ui import Form, pin_table
 
@@ -457,7 +458,7 @@ class FineSyncNode(BaseNode):
         f.entry("result file", self._vars["result_file"], TIPS["result_file"], width=30)
         f.buttons([("Run", lambda: self._safe(self.run), "Find the time corrections in the background with these "
                                                           "settings, save them and pass the corrected times on."),
-                   ("Help", lambda: messagebox.showinfo(self.DISPLAY_NAME, HELP_TEXT, parent=parent),
+                   ("Help", lambda: show_node_help(parent, self),
                     "How the node works.")])
         f.info(self._info_var, "Correction of each camera with +- one standard deviation, the common shift of all of them "
                                "against the reference, the median error before and after, and the depth check.", 400)

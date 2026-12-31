@@ -1,0 +1,54 @@
+[what]
+求出一部相機的成像方式：相機矩陣（fx, fy, cx, cy）、鏡頭畸變與姿態（rvec, tvec）。
+1. 模型：X_camera = R(rvec) X_object + tvec；x = X/Z, y = Y/Z；畸變（k1, k2, p1, p2, k3 ...）；u = fx x'' + cx，v = fy y'' + cy。
+2. 選擇使加權誤差平方和（像素）最小的參數。誤差最多有四種來源：X, Y, Z 已知的點；有一個座標未知（'?'）的點；3D 直線的影像點（去除畸變後到直線的距離）；棋盤格角點。
+[design]
+在大型試體上，往往無法在每個位置都拍攝棋盤格，也不是每個座標都量得到，因此把已知的資訊全部一起使用：幾個測量過的點、直線邊緣、部分已知的座標，以及棋盤格照片。OpenCV 能解的問題就由 OpenCV 求解，其他情況則由 OpenCV 的結果開始，改用一般的最小平方求解。只有一張影像時無法決定所有參數，所以每個參數都可以固定。誤差會逐點列出，並以箭頭畫在影像上，因為只有 RMS 小並不能證明校正正確。多部相機請使用 Camera Calibration 2。
+[in image]
+看得到各點的影像，RGB 或灰階。也可在 inspector 中開啟影像檔。
+[in obj_pts]
+各點的物體座標 X, Y, Z，(N, 3)；NaN = 未知。以 'From input pins' 填入表格。
+[in img_pts]
+量測的影像點 u, v，(N, 2)，單位為像素，順序與 'obj_pts' 相同。
+[in cam_params_in]
+作為起始值的相機，一列 camParams；可代替 'cmat in' 與 'dvec in'。
+[in cmat_in]
+作為起始值的相機矩陣 (3, 3)。
+[in dvec_in]
+作為起始值的畸變係數。
+[in files]
+棋盤格照片或影片，每行一個路徑。
+[out cam_params]
+把所有參數放在一列：影像大小、rvec、tvec、相機矩陣、畸變。大多數其他 nodes 讀取這個格式。
+[out cmat]
+相機矩陣，(3, 3)，單位為像素。
+[out dvec]
+畸變係數，(1, n)，順序與 OpenCV 相同。
+[out rvec]
+世界座標系所用視圖的旋轉向量，(3, 1)，單位為弧度。
+[out tvec]
+世界座標系所用視圖的平移，(3, 1)，單位與物體點相同。
+[out rms]
+所有誤差的 RMS，單位為像素。
+[out rms_types]
+依種類的 RMS：[已知點, '?' 點, 直線, 棋盤格]；NaN = 沒有。
+[out img_size]
+[寬, 高]，單位為像素。
+[out obj_pts]
+實際使用的物體點，(N, 3)，'?' 已求解。
+[out img_pts]
+這些點的量測影像點，(N, 2)。
+[out proj_pts]
+由結果投影得到的位置，(N, 2)。
+[out pt_err]
+量測點與投影點的距離，(N,)，單位為像素。
+[out rvecs, tvecs]
+每張已勾選棋盤格影像的姿態，(n, 3)。
+[out cb_err]
+每張棋盤格影像的 RMS 誤差，(n,)，單位為像素。
+[out cb_obj_pts]
+棋盤格角點的物體點，(n, M, 3)；角點較少的影像以 NaN 列補足。
+[out cb_img_pts]
+棋盤格角點的影像點，(n, M, 2)。
+[out vis_image]
+畫上點、投影點、誤差、直線與格線的影像。

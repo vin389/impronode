@@ -1,0 +1,35 @@
+[what]
+Separates the movement of a measured surface into rigid-body motion and deformation, and computes the strain.
+1. Rigid motion: for every photo the rotation R and translation that bring the points of the first photo closest to the present ones (Kabsch method, exact also for large rotations).
+2. Local deformation: what is left, expressed in axes x', y' (in the surface) and z' (normal to it) that belong to the structure.
+3. Membrane strain in 2 x 2 Gauss points of each four-node cell:  eps = B u,  with eps_xx, eps_yy, gamma_xy and the von Mises equivalent strain.
+[design]
+A column that tilts moves a lot without being strained; only after the tilt is taken away do bending and shear become visible. All photos refer to the first one, so errors do not add up over time. The viewer shows the shape in 3D, along sections, as colour maps, and drawn onto the photo, with the deformation enlarged. For filtered strains and tables see Surface Fields.
+[in points]
+The mesh over time, (nt, mp, nq, 3), world coordinates; NaN = lost points. The first photo is the reference with zero strain.
+[in x_hint]
+Rough direction of x', (3,). Only decides which way the axis points.
+[in normal_hint]
+Rough outward normal, (3,). Only decides the side to which z' points.
+[in img_files]
+One photo per time step, as background for 'Field Pcolor on Image'.
+[in cam_params]
+The camera of these photos (camParams); the separate pins win over it.
+[in cmat]
+3 x 3 camera matrix of these photos.
+[in dvec]
+Distortion coefficients of these photos.
+[in rvec]
+Rotation vector of the camera, world to camera, in the same world system as 'points'.
+[in tvec]
+Translation of the camera, world to camera.
+[out local_coords]
+Positions without the rigid motion, in x', y', z', (nt, mp, nq, 3).
+[out rbm_translation]
+Rigid translation over time, as the position of the centre, (nt, 3).
+[out rbm_rotation]
+Rigid rotation from the first photo, rotation vector in radians, (nt, 3).
+[out strain_fields]
+Strains, (nt, mp-1, nq-1, 4, 4): time, cell, Gauss point, and [eps_xx, eps_yy, gamma_xy, von Mises].
+[out ready]
+1 when the analysis has been computed.

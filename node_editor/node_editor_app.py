@@ -21,6 +21,8 @@ from node_editor.project_context  import set_project_file_path, get_project_dire
 from node_editor                  import project_data
 from node_editor.recent_projects  import RecentProjects
 from node_editor.ui_style         import apply_notebook_tab_style
+from node_editor.i18n             import LANGUAGES, language_var, set_language
+from node_editor.node_help        import show_node_help
 from node_editor.tooltip          import set_tooltips_enabled, tooltip_toggle_var
 from node_editor                  import link_geometry
 
@@ -219,6 +221,23 @@ class NodeEditorApp:
         self._add_menu_check(canvas_menu, label="Show tooltips", variable=self._tooltips_var,
                              command=lambda: set_tooltips_enabled(self._tooltips_var.get()))
         menubar.add_cascade(label="Canvas", menu=canvas_menu)
+
+        # The language changes only the tooltips and the help texts (i18n.py),
+        # nothing that belongs to a file or to the canvas: hence under Help.
+        help_menu = tk.Menu(menubar, tearoff=0)
+        help_menu.add_command(label="Selected Node Help...", underline=0, accelerator="Ctrl+H",
+                              command=self._show_node_help)
+        help_menu.add_separator()
+        self._language_var = language_var(self.root)
+        language_menu = tk.Menu(help_menu, tearoff=0)
+        blank, check = self._menu_check_images()
+        for code, label in LANGUAGES.items():
+            language_menu.add_radiobutton(label=label, value=code, variable=self._language_var, image=blank,
+                                          selectimage=check, compound="left", indicatoron=False,
+                                          command=lambda: set_language(self._language_var.get()))
+        help_menu.add_cascade(label="Language of Tooltips and Help", underline=0, menu=language_menu)
+        self._help_menu, self._language_menu = help_menu, language_menu
+        menubar.add_cascade(label="Help", underline=0, menu=help_menu)
         self.root.config(menu=menubar)
 
         self.main_pane = tk.PanedWindow(
@@ -1257,6 +1276,9 @@ class NodeEditorApp:
                 command=lambda nid=node_id, style=style_name: self.canvas_nodes[nid].set_style(style),
             )
         menu.add_cascade(label="Color style", menu=style_menu)
+        menu.add_separator()
+        menu.add_command(label="Help...", accelerator="Ctrl+H",
+                         command=lambda nid=node_id: self._show_node_help(nid))
         menu.tk_popup(event.x_root, event.y_root)
         menu.grab_release()
 
@@ -2368,57 +2390,19 @@ class NodeEditorApp:
             if node_id in self.canvas_nodes:
                 self._delete_node(node_id)
 
-    def _show_selected_node_help_popup(self, help_text: str) -> None:
-        popup = tk.Toplevel(self.root)
-        popup.title("Node Help")
-        popup.transient(self.root)
-        popup.resizable(False, False)
-
-        px, py = self.root.winfo_pointerxy()
-        popup.geometry(f"+{px + 14}+{py + 14}")
-
-        body = tk.Frame(popup, bg="#111111", padx=10, pady=8)
-        body.pack(fill="both", expand=True)
-
-        tk.Label(
-            body,
-            text=help_text,
-            justify="left",
-            anchor="w",
-            bg="#111111",
-            fg="#dddddd",
-            font=("Arial", 9),
-        ).pack(fill="both", expand=True)
-
-        tk.Button(body, text="Close", command=popup.destroy).pack(anchor="e", pady=(8, 0))
-
-        popup.bind("<Escape>", lambda _e: popup.destroy())
-        popup.protocol("WM_DELETE_WINDOW", popup.destroy)
+    def _show_node_help(self, node_id: str | None = None) -> None:
+        """Help window of a node (default: the selected one)."""
+        node = self.canvas_nodes.get(node_id or self._selected_node_id)
+        if node is None:
+            messagebox.showinfo("Node Help", "Select a node on the canvas first, or right-click a node and "
+                                             "choose Help...", parent=self.root)
+            return
+        show_node_help(self.root, node)
 
     def _on_node_help_hotkey(self, _event=None) -> str | None:
-        node_id = self._selected_node_id
-        if node_id is None:
+        if self.canvas_nodes.get(self._selected_node_id) is None:
             return None
-
-        node = self.canvas_nodes.get(node_id)
-        if node is None:
-            return None
-
-        help_text = ""
-        if hasattr(node, "get_help_text") and callable(getattr(node, "get_help_text")):
-            try:
-                help_text = str(node.get_help_text() or "")
-            except Exception:
-                help_text = ""
-
-        if not help_text:
-            maybe = getattr(node, "HELP_TEXT", "")
-            help_text = str(maybe or "")
-
-        if not help_text:
-            return None
-
-        self._show_selected_node_help_popup(help_text)
+        self._show_node_help()
         return "break"
 
     def _delete_node(self, node_id: str) -> None:

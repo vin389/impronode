@@ -1,0 +1,28 @@
+[what]
+Changes between one vector that holds a whole camera, camParams = [w, h, rvec, tvec, camera matrix, distortion], and its separate parts. If camParams is connected it is split; otherwise the parts are packed. Several cameras are the rows of one table.
+[design]
+A camera has some 25 numbers in five groups; a rig of five cameras would need 25 links. One table with one row per camera replaces them all, and the order of the cameras cannot be mixed up. This node connects nodes or files that use the separate form.
+[in cam_params]
+One camera (a vector) or several (one row each). When connected, the node splits it.
+[in img_size]
+Image size [w, h] to pack; one, or one per camera.
+[in rvec]
+Rotation vector(s), world to camera.
+[in tvec]
+Translation(s), world to camera.
+[in cmat]
+3 x 3 camera matrix, or one per camera. Needed for packing.
+[in dvec]
+Distortion coefficients, or one set per camera.
+[out cam_params]
+The table (cameras, 17 + n), also for one camera.
+[out img_size]
+Image size(s).
+[out rvec]
+Rotation vector(s).
+[out tvec]
+Translation(s).
+[out cmat]
+Camera matrix or matrices.
+[out dvec]
+Distortion coefficients.

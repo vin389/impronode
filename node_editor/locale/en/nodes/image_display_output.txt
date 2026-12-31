@@ -1,0 +1,11 @@
+[what]
+Shows the images that arrive and lets you pick points on them with sub-pixel accuracy. A magnifier enlarges the area at the cursor and can mark corners, ArUco markers and trackable features there; one key takes over the nearest one. The picked points are sent as an N x 2 table (x, y).
+On request it also runs an analysis on the shown image: good features, chessboard, ArUco, Hough lines, Sobel, Canny.
+[design]
+The first points of a measurement are chosen by eye, but no hand can click to 0.1 pixel. So the eye chooses the feature and the detector gives its position. Typed changes of the list are sent only with Apply. Coordinates follow OpenCV: (0, 0) is the centre of the top left pixel.
+[in image]
+The image to show, colour (RGB) or grey.
+[in points]
+Points to draw on the image, for example tracking results: (N, 2) x, y; an optional third column is a window size, a third and fourth its width and height.
+[out points]
+The points you picked, (N, 2) x, y in pixels, in the order of the list.

@@ -1,0 +1,22 @@
+[what]
+Shows which frequencies a signal contains at which time, by the continuous wavelet transform: the signal is compared with copies of a short wave (the wavelet) that are shifted along time and stretched by a scale a:
+  W(a, b) = (1 / sqrt(a)) * integral of  s(t) * conj(psi((t - b) / a)) dt
+A large scale matches a low frequency; frequency = centre frequency of the wavelet / (a dt).
+[design]
+An FFT gives one spectrum for the whole record. For events that come and go, such as a crack opening, an impact, or a changing natural frequency, this node adds the time axis. The computation starts with Recompute, so that wavelet and scales can be set in peace.
+[in signal]
+The samples, shape (n,).
+[in t]
+Sample times; dt is taken from them. Has priority over 'dt'.
+[in dt]
+Time between two samples. Used when 't' is not connected.
+[out t]
+The time axis of the result, shape (n,).
+[out scale]
+The scales used, shape (m,), in samples.
+[out freq]
+The frequency that belongs to each scale, shape (m,).
+[out magnitude]
+|W|: strength of each frequency at each time, shape (m, n), one row per scale.
+[out phase]
+Angle of W in radians, shape (m, n); zero for real wavelets, which have no phase.

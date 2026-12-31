@@ -11,6 +11,7 @@ from PIL import Image, ImageTk
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltips_by_text
 
 
@@ -2138,7 +2139,7 @@ class ImageDisplayNode(BaseNode):
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", _IMAGE_DISPLAY_HELP)
+        insert_help(txt, _IMAGE_DISPLAY_HELP, self.NODE_TYPE)
         txt.configure(state="disabled")
         popup.bind("<Escape>", lambda _e: popup.destroy())
         self._help_popup = popup
@@ -2391,6 +2392,19 @@ class GaussianBlurNode(BaseNode):
             ent.bind("<Return>", _commit_and_trigger)
 
         border_cb.bind("<<ComboboxSelected>>", _commit_and_trigger)
+        add_tooltips_by_text(parent, {
+            "ksize": "Width and height of the filter window in pixels (an even number is raised to the next odd "
+                     "one).\nRecommended: about 6 x sigma, e.g. 5 or 7 for sigma 1.\n"
+                     "Too small: the bell curve is cut off, less smoothing than sigma promises.\n"
+                     "Too large: only slower.",
+            "sigmaX": "Width of the bell curve in x (pixels, one standard deviation). 0 = chosen by OpenCV from "
+                      "ksize.\nRecommended: 0.8 to 1.5 against camera noise.\n"
+                      "Too small: the noise stays.\nToo large: fine texture and edges disappear, tracking gets "
+                      "less precise.",
+            "sigmaY": "Width of the bell curve in y (pixels). 0 = the same as sigmaX.\nRecommended: 0.",
+            "border": "How the image is continued beyond its edge, where the window sticks out.\n"
+                      "Recommended: REFLECT_101 (mirrored; no dark or bright rim).",
+        })
 
     def _sync_params_from_widgets(self) -> None:
         if self._ksize_entry is not None and self._ksize_entry.winfo_exists():

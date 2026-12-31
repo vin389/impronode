@@ -1,0 +1,12 @@
+[what]
+Makes a test signal, the sum of up to six damped sine waves plus noise:
+  s(t) = sum over k of  A_k * exp(-d_k * t) * sin(2 pi f_k (t - t_k))  +  noise
+The noise is gaussian (standard deviation = amplitude) or uniform (within +/- amplitude); the seed makes it repeatable.
+[design]
+With a signal whose frequencies, damping and noise are known, filters, spectra and synchronisation can be checked before real data are used. The outputs change only on Apply.
+[out dt]
+Time between two samples.
+[out t]
+The sample times, starting at 0, shape (n,).
+[out signal]
+The signal values, shape (n,).

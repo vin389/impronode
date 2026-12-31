@@ -1,0 +1,35 @@
+#source: 58385df42772
+Image Save Node
+
+用途：
+- 持續（或在觸發時）把收到的 IMAGE 影格寫成編號的檔案序列，例如 STEP0001.jpg、STEP0002.jpg、…。設計上接在產生或處理影像的 nodes 之後，例如 Image Sequence -> Undistortion -> Image Save，把整段處理後的序列匯出到新資料夾。
+
+輸入 Pins：
+- image [IMAGE]：要儲存的影格（必接）。RGB、uint8、2 維或 3 維。
+- index [SCALAR，可不接]：這次儲存改用此編號，而不使用內部自動遞增的計數器。把 ImageSequenceNode.frame_index 接到這裡，即使上游跳過影格，輸出檔名仍與來源序列的編號一致。有接線時內部計數器「不會」前進，編號完全由外部決定。
+- trig [TRIGGER，可不接]：只用於 'Triggered' 儲存模式（見 inspector），'Continuous' 模式完全忽略。
+- reset [TRIGGER，可不接]：把內部計數器重設為 inspector 中的 'Start index'。
+
+輸出 Pins：
+- saved_path [STRING]：最近寫入檔案的絕對路徑（儲存失敗，或因檔案已存在而略過時不輸出）。
+- index_out [SCALAR]：最近一次儲存使用的編號。
+- save_done [TRIGGER]：每次成功儲存（或因檔案已存在而略過）時送出一次。可接到 LoopNode 的 advance pin 或其他接收觸發的 node，讓批次流程與磁碟讀寫同步。
+
+Inspector 設定：
+- Output pattern：含 printf 格式編號的路徑，例如
+    C:/projects/images/undistorted/STEP%04d.jpg
+  %04d 為補零的 4 位數，%d 為不補零。樣式中完全沒有 '%' 時視為固定檔名（每次都覆寫同一個檔案），適合「永遠保留最新畫面」的用途。
+  路徑以相對於專案檔（.xlsx）資料夾的方式儲存，與 Image Sequence 的 pattern 欄位相同，因此專案資料夾可以完整複製到其他電腦或磁碟。
+- Browse folder...：選擇目的資料夾；會改寫樣式中的資料夾部分，並保留（或建立）預設的檔名樣式。
+- Start index / Step：內部計數器的參數。'Next index' 也可以直接編輯，用來接續或跳到其他編號。
+- Save mode：
+    Continuous  -- 每次 compute() 收到有效影像就儲存（預設，不需要接 trig）。
+    Triggered   -- 只在收到新的 trig 脈衝時儲存（偵測變化，因此布林脈衝與持續遞增的計數器都能正確運作）。
+- Skip if file exists：目標檔案已存在時不覆寫，但編號仍前進並送出 save_done，批次流程不會因既有檔案而停住。
+- JPEG quality / PNG compression：輸出副檔名為 .jpg / .jpeg 或 .png 時傳給 cv2.imwrite，其他副檔名則忽略。
+- Reset Counter 按鈕：與 'reset' 觸發 pin 相同。
+
+注意事項：
+- 輸出資料夾不存在時會自動建立。
+- 寫入失敗時計數器「不會」前進，也「不會」送出 save_done，下次會以同一編號重試，而不是無聲地跳過影格。
+- 這個 node 同步寫入（沒有背景執行緒）。影格率很高的連續來源（例如 30 FPS 的即時攝影機）可能會有明顯延遲；它是為批次 / 離線匯出設計的，在這種用途下不成問題。

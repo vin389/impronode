@@ -1,0 +1,6 @@
+[what]
+Reads live pictures from a camera connected to the computer and sends each one on (RGB, 8 bits per channel).
+[design]
+For trying out an image-processing graph without files, and for demonstrations. The camera is read in the background, so the program stays usable; the frame rate limit keeps the nodes after it from being flooded. For measurements, take photos with a real camera and use Image Sequence.
+[out image]
+The newest frame, shape (height, width, 3), RGB.

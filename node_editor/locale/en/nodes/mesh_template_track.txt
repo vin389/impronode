@@ -1,0 +1,15 @@
+[what]
+Lays a regular mesh of M x N cells over the reference photo and follows the centre of every cell through a photo series or a video, by coarse-to-fine template matching with sub-pixel peak. Tracking starts at the reference photo and goes forward to the end and backward to the start.
+The template comes from the reference photo (no drift), or, if chosen, from the photo where the point was found last (follows changes of appearance, but small errors add up).
+[design]
+For a first look at how the object or the camera moves, before any calibration: one node, one camera, results at once in pixels. Colour, movement over time and failed points are shown in the window. A failed point is tried again in every later photo from its last good position. To get lengths instead of pixels, track rectified photos (Metric Rectification).
+[in files]
+The photos, from Image Sequence 'files'. Without it a video or files can be chosen in the inspector.
+[out points]
+Tracked positions, (S, M, N, 2), pixels; NaN = failed.
+[out status]
+1 = tracked, 0 = failed, (S, M, N).
+[out confidence]
+Match quality from 0 to 1, (S, M, N).
+[out frames]
+Photo numbers of the S rows, from 1.

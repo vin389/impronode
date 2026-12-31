@@ -1,0 +1,12 @@
+[what]
+Builds a 4 x 4 rigid transformation from a rotation vector and a translation:
+  r44 = [ Rodrigues(rvec)  tvec ; 0 0 0 1 ]
+A point is transformed with  p' = r44 * (x, y, z, 1).
+[design]
+The opposite of R44-to-Vecs. With matrices, transformations can be chained by multiplication and reversed by inversion (Array Algebra), for example to find the position of one camera relative to another.
+[in rvec]
+Rotation vector, 3 values, radians.
+[in tvec]
+Translation, 3 values.
+[out r44]
+The 4 x 4 matrix. For camera extrinsics it takes world to camera coordinates.

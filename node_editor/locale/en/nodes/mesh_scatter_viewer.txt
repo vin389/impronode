@@ -1,0 +1,20 @@
+[what]
+Shows up to four sets of 3D points, each with its own colour and marker, together with a regular reference grid made from x, y and z values. If a point set is itself a grid of nx * ny * nz points, its neighbours can be joined by lines.
+[design]
+For comparing shapes, above all before and after deformation, in one interactive picture. The joined lines make bending and local bulges visible that a cloud of points hides. Points without a value (NaN) are left out.
+[in x]
+Grid values along x. Replaces the text box.
+[in y]
+Grid values along y. Without x or y no grid is drawn.
+[in z]
+Grid values along z; empty = a flat grid.
+[in points*]
+A set of points, (N, 3), or (N, 2) with z = 0. Replaces the text box of this set.
+[out grid_coords]
+The points of the grid, (N, 3), as from Meshgrid.
+[out grid_shape]
+Number of grid values along each axis.
+[out points_all]
+All enabled point sets, one after another, (M, 3).
+[out points_set_id]
+The number (1 to 4) of the set each row of points_all came from, (M,).

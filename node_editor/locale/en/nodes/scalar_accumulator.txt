@@ -1,0 +1,20 @@
+[what]
+Keeps a running sum of numbers:  sum = v1 + v2 + ... + vn,  together with how many were added and the last one.
+When a number is added depends on the 'trigger' pin:
+- trigger connected: 'value' is added once per new trigger event, however often the node is recomputed in between;
+- trigger connected and 'value' not connected: every event counts as 1, so the node is an event counter;
+- trigger not connected: 'value' is added each time the node computes.
+[design]
+In a data-flow graph a node may be recomputed for reasons that have nothing to do with new data. Tying the addition to a trigger event makes the sum count events, not recomputations. The history of the added values is listed in the inspector.
+[in value]
+The number to add. May stay unconnected when the node is used as an event counter.
+[in trigger]
+Add 'value' once for each new event (usually the trigger of a Batch Runner step, or the 'done' output of another node).
+[in reset]
+A new event sets sum and count back to zero and clears the history.
+[out sum]
+Sum of all numbers added since the last reset.
+[out count]
+How many numbers were added since the last reset.
+[out last]
+The number added most recently.

@@ -1,0 +1,35 @@
+[what]
+把量測表面的運動分解成剛體運動與變形，並計算應變。
+1. 剛體運動：對每張照片求出旋轉 R 與平移，使第一張照片的各點最接近目前位置（Kabsch 方法，大角度旋轉仍然精確）。
+2. 局部變形：剩下的部分，以屬於結構本身的 x'、y'（面內）與 z'（面外法線）軸表示。
+3. 每個四節點單元 2 x 2 高斯點的薄膜應變：eps = B u，包含 eps_xx、eps_yy、gamma_xy 與 von Mises 等效應變。
+[design]
+柱子傾斜時位移很大卻沒有應變；要先扣除傾斜，才看得到彎曲與剪切。所有照片都以第一張為基準，誤差不會隨時間累積。可用 3D、剖面、色彩圖，以及疊在照片上的方式檢視，並可放大變形。需要濾波後的應變與表格時，請用 Surface Fields。
+[in points]
+隨時間變化的網格，(nt, mp, nq, 3)，世界座標；NaN = 追丟的點。第一張照片為零應變的基準。
+[in x_hint]
+x' 的大略方向，(3,)，只用來決定軸指向哪一邊。
+[in normal_hint]
+大略的朝外法線，(3,)，只用來決定 z' 指向哪一側。
+[in img_files]
+每個時間步一張照片，作為 'Field Pcolor on Image' 的背景。
+[in cam_params]
+拍攝這些照片的相機（camParams）；個別的 pins 優先。
+[in cmat]
+這些照片的 3 x 3 相機矩陣。
+[in dvec]
+這些照片的畸變係數。
+[in rvec]
+相機的旋轉向量，世界座標到相機座標，世界座標系須與 'points' 相同。
+[in tvec]
+相機的平移向量，世界座標到相機座標。
+[out local_coords]
+扣除剛體運動後的位置，以 x'、y'、z' 表示，(nt, mp, nq, 3)。
+[out rbm_translation]
+隨時間的剛體平移，以中心位置表示，(nt, 3)。
+[out rbm_rotation]
+相對於第一張照片的剛體旋轉，旋轉向量（弧度），(nt, 3)。
+[out strain_fields]
+應變，(nt, mp-1, nq-1, 4, 4)：時間、單元、高斯點，以及 [eps_xx, eps_yy, gamma_xy, von Mises]。
+[out ready]
+分析完成時為 1。

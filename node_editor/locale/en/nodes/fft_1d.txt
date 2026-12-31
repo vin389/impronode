@@ -1,0 +1,18 @@
+[what]
+Frequency content of a uniformly sampled signal, by the fast Fourier transform. For n samples with interval dt the frequencies are f_k = k / (n dt), from 0 to the Nyquist frequency 1 / (2 dt).
+magnitude is |X_k| / n, doubled for all frequencies that also have a negative twin, so that a sine of amplitude A shows a peak of height A. phase is the angle of X_k in radians.
+Before the transform the mean can be removed and a window (hann, hamming, blackman) applied.
+[design]
+For finding vibration and disturbance frequencies, and for deciding the cutoffs of a filter. The time step comes from 't' if it is connected, otherwise from 'dt', otherwise it is 1. An FFT assumes equal spacing: the node warns when the spacing varies by more than 1 %; use Time Resample first in that case.
+[in dt]
+Time between two samples. Used when 't' is not connected.
+[in t]
+Sample times; dt is taken from them. Has priority over 'dt'.
+[in signal]
+The samples, shape (n,).
+[out freq]
+Frequencies, 0 to Nyquist (Hz when time is in seconds).
+[out magnitude]
+One-sided amplitude at each frequency, in the unit of the signal.
+[out phase]
+Phase at each frequency, in radians.

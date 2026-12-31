@@ -1,0 +1,43 @@
+#source: 1bb983e787b4
+Undistortion Node
+=================
+
+INPUT PINS 輸入
+----------
+cmat         ARRAY（必接）
+             相機校正得到的 3x3 相機矩陣。
+
+dvec         ARRAY（必接）
+             畸變係數向量（1xN 或 Nx1）。支援 4、5、8、12 或 14 個係數。
+
+image        IMAGE（可不接）
+             要去畸變的影像（H x W x 3，uint8，RGB）。不接時 image_out 為空。
+
+points       ARRAY（可不接）
+             要去畸變的 2D 影像點，形狀 (N, 2) 或 (N, 1, 2)，float32 或 float64。不接時 points_out 為空。
+
+new_cmat     ARRAY（可不接）
+             指定新的相機矩陣（3x3）。以此 pin 或 inspector 的值為準，由 inspector 的單選按鈕決定。
+
+new_img_size ARRAY（可不接）
+             指定新的影像大小 [W, H]。優先順序同樣由單選按鈕決定。
+
+OUTPUT PINS 輸出
+-----------
+image_out    IMAGE
+             去畸變後的影像。沒有輸入影像時為空。
+
+points_out   ARRAY
+             去畸變後的點，為去畸變影像的像素座標。沒有輸入點時為空。
+
+new_cmat_out ARRAY
+             實際使用的新相機矩陣。
+
+roi          ARRAY
+             getOptimalNewCameraMatrix 傳回的有效像素範圍 [x, y, w, h]，可用於裁切。
+
+map1         ARRAY
+             去畸變 / 校正對應表 1（方法 B），可供下游的 Remap node 重複使用。
+
+map2         ARRAY
+             去畸變 / 校正對應表 2（方法 B）。

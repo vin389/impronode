@@ -1,0 +1,7 @@
+[what]
+Sends an array that you type, or load from a NumPy file (.npy / .npz).
+The text is read like a CSV table: one line per row, values separated by commas or blanks. The result is converted to the chosen number type (dtype) and, if wanted, reshaped to a given shape.
+[design]
+For small fixed data that belong to the project, such as a 3 x 3 camera matrix, a list of points, or test values. The numbers are stored in the project file. The array is sent only when you press Apply, so half-typed text never reaches the nodes after it.
+[out array]
+The array, with the chosen dtype and shape.

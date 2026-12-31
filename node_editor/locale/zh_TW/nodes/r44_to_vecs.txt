@@ -1,0 +1,12 @@
+[what]
+把 4 x 4 剛體轉換矩陣拆成 OpenCV 使用的形式：
+  r44 = [ R  t ; 0 0 0 1 ]，得到 tvec = t、rvec = Rodrigues(R)
+rvec 的方向為旋轉軸，長度為旋轉角（弧度）。
+[design]
+4 x 4 矩陣便於相乘與求反矩陣，而 OpenCV 函式需要 rvec 與 tvec，這個 node 與 VecsToR44 負責互相轉換。用於相機時，矩陣必須是從世界座標到相機座標的轉換。
+[in r44]
+4 x 4 矩陣，左上角的 3 x 3 部分必須是旋轉矩陣。
+[out rvec]
+旋轉向量 (3, 1)，單位為弧度。
+[out tvec]
+平移向量 (3, 1)，單位與矩陣相同。

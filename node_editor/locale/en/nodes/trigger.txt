@@ -1,0 +1,15 @@
+[what]
+Sends out trigger events: "do it now" signals for nodes that wait for one. An event is a number that goes up by one; the receiving node acts when the number has changed.
+Three things make an event: the button on the node, the timer (a given number of events, one per interval), and a new event at the 'trig' input.
+[design]
+Slow or irreversible work (tracking, saving files, adding to a table) should happen when you say so, not whenever some value changes. This node is that "say so". The timer repeats it, for example to play through a sequence or to refresh a live display. Because an input event is passed on like a press of the button, several trigger sources can be joined by chaining.
+[in trig]
+An event from another node; it acts like pressing the button once.
+[out trigger]
+The event. Connect it to the 'trig' / 'run' / 'reset' pins of other nodes.
+[out button_count]
+How many events came from the button (and from the 'trig' input).
+[out timer_count]
+How many events came from the timer.
+[out total_count]
+button_count + timer_count. Useful as a step number.

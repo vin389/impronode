@@ -25,6 +25,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.job_progress import run_job
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.node_help import show_node_help
 from node_editor.tooltip import add_tooltip
 from node_editor.tracking_ui import Form, pin_table
 
@@ -496,7 +497,7 @@ class TimeResampleNode(BaseNode):
         f.entry("max gap s", self._vars["max_gap"], TIPS["max_gap"], on_enter=self._recompute)
         f.entry("edge hold s", self._vars["edge_hold"], TIPS["edge_hold"], on_enter=self._recompute)
         f.buttons([("Apply", self._recompute, "Resample again with the settings above and send the result on."),
-                   ("Help", lambda: messagebox.showinfo("Time Resample", HELP_TEXT, parent=parent),
+                   ("Help", lambda: show_node_help(parent, self),
                     "How the node works.")])
         f.section("Sync check (needs cam_params)")
         f.entry("range +- s", self._vars["scan_range"], TIPS["scan_range"])

@@ -1,0 +1,41 @@
+#source: bfd1f9744a5a
+Solve PnP（多部相機）
+===========================
+外參校正：在測量點的世界座標系中，求每部相機的位置與朝向。內參（相機矩陣、畸變）取自 cam_params 且「不會」改變，例如來自棋盤格照片。
+
+  Camera Calibration 2 'camParams' -> cam_params；cam_params（輸出）-> Surface Mesh Matcher、Triangulation、Camera Motion Correction ...
+
+INPUT PINS 輸入
+  cam_params：(C0, 17 + n)，內參，每部已校正相機一列。其中的姿態不使用。
+  obj_pts：可不接，(N, 3) 世界座標點，取代表格。
+  img_pts：可不接，(C, N, 2) 這些點的像素，NaN = 看不到；第 k 列 = 'Cameras' 的第 k 行。
+OUTPUT PINS 輸出
+  cam_params：(C, 17 + n)，'Cameras' 每行一列，內參 + 姿態。
+  obj_pts：(N, 3) 表中的點。
+  img_pts, proj_pts, pt_err：(C, N, 2)、(C, N, 2)、(C, N)：點選與投影的像素，以及兩者距離（px）。
+  rms：(C,) 所用各點的重投影誤差（px）。
+  names：點的名稱，每行一個。
+
+TABLE 表格
+  .xlsx（指定工作表名稱）或 .csv。標題列：點名稱、Xw、Yw、Zw，以及每部相機的 '<label> Xi'、'<label> Yi'。'*'、-1 或空白 = 看不到。
+
+CAMERAS 相機，每部輸出相機一行，以 ';' 分隔：
+    名稱 ; cam_params 的列 ; 表格中的標籤 ; 照片（可省略）
+  例如：GoPro1_Left ; 3 ; GoPro1 ; ..\20260924\GoPro1_Left\G0010463.JPG
+  照片只用於右側的顯示。
+
+METHOD 方法
+  每部相機各自以 cv2.solvePnP（SQPNP，不需要初始值）求解，再以 Levenberg-Marquardt 精修重投影誤差。
+
+WRONG POINTS 錯誤的點
+  'Leave out' 列出所有相機都不使用的點。'Max error' > 0 時也會自動剔除點：測量錯誤的座標在每部相機中都是錯的，因此以該點在所有相機中誤差的中位數判斷，並從所有相機中剔除，由最差者開始。被剔除的點仍會顯示在表格與圖中。表中的 dX dY dZ = 由相機三角測量的位置減去測量位置，'ray' = 各視線交會的好壞（px）：差異大而 'ray' 誤差小，表示座標有誤。
+
+TABS ON THE RIGHT 右側分頁（與 Camera Calibration 2 相同）
+  Image：所選相機照片上點選與投影的點
+  Errors：每個點的誤差與誤差向量
+  3D：世界座標系中的所有相機與點
+  Undistort：去除畸變的照片，用來檢查內參
+  Sensitivity：每次去掉一個點求解，看哪些點影響最大
+  Runs：先前的求解與其設定；'Restore' 可回到其中一次
+  Matches：兩部相機並排，以線連接相同的點
+  點位要在表格檔中修改，而不是在分頁中。這裡沒有棋盤格、特徵建議與未知（'?'）座標，因此分頁中沒有相關按鈕。

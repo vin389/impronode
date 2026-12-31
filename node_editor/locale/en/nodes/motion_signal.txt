@@ -1,0 +1,15 @@
+[what]
+Follows one rectangle on the specimen through all photos of one camera and gives its displacement in pixels. In every photo the rectangle of the reference photo is searched by normalised cross-correlation; the best position is refined by a parabola:
+  u, v = (position - position in the reference photo) * decode factor ;   mag = sqrt(u^2 + v^2)
+[design]
+A cheap signal for synchronisation, not a measurement of displacement: photos are decoded at reduced size and only a small region is read, once, and kept in a cache, so thousands of photos are possible. All cameras see the same movement of the specimen; so Common Timeline can place cameras without a visible clock by comparing these curves. A mag signal never becomes negative and folds a movement to both sides; use u for a lateral cyclic test.
+[in files]
+The photos of the camera. Without it the folder in the inspector is used.
+[out signal]
+The chosen component (mag, u or v) for each photo, (N,); NaN = no reliable match.
+[out u]
+Horizontal displacement, right = positive, (N,), pixels of the full photo.
+[out v]
+Vertical displacement, down = positive, (N,), pixels of the full photo.
+[out score]
+Match quality for each photo, (N,); 1 = identical.

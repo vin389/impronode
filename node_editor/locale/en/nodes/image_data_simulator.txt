@@ -1,0 +1,31 @@
+[what]
+Simulates up to twelve cameras that look at one flat target which rotates or sways, and gives everything that is measured in a real test, but with known true values: camera parameters, 3D points of every moment, and their image points
+  u = project( K, distortion, R Xw(t) + t )
+with optional noise and lost points. On request the photos are rendered too, with markers and speckles.
+[design]
+A method can only be trusted after it has found a known answer. With this node, calibration, synchronisation, tracking and triangulation can be tested with different start times, frame rates, distortion and noise. Data are computed at once on Apply; pictures, which take long, are made in the background.
+Arrays of cameras with fewer photos are filled with NaN at the end.
+[out cam_params]
+All cameras, one row each (camParams).
+[out rvecs]
+Rotation vectors, world to camera, (C, 3).
+[out tvecs]
+Translations, world to camera, (C, 3).
+[out cmats]
+Camera matrices, (C, 3, 3).
+[out dvecs]
+Distortion coefficients k1 k2 p1 p2 k3 k4 k5 k6, (C, 8).
+[out img_sizes]
+Image sizes [width, height], (C, 2).
+[out n_frames]
+Number of photos of each camera, (C,); use it to cut off the NaN at the end.
+[out time_arrays]
+True time of each photo, (C, S), seconds.
+[out object_points]
+True 3D points at the time of each photo, (S, C, P, 3).
+[out image_points]
+Image points with noise and losses, (S, C, P, 2); NaN = not visible.
+[out image_dir]
+Folder of the rendered photos.
+[out data_file]
+The .npz file with all data, also the image points without noise.

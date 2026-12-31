@@ -1,0 +1,21 @@
+[what]
+Runs one NumPy operation, chosen in the inspector, on up to five arrays:
+- linear algebra: product A B, inverse, determinant, eigenvalues, solution of A x = b, least squares min |A x - b|, SVD A = U S Vt, QR, Cholesky, norm, condition number;
+- assembly: concatenate, stack, hstack / vstack / dstack, transpose.
+Linear algebra works in float64. Assembly keeps the number type of the arrays, so it also works for images.
+[design]
+One node with a menu instead of twenty nodes with one function each. Errors (a singular matrix, shapes that do not fit) are shown on the node and do not stop the program. For more than five arrays, chain two of these nodes.
+[in a]
+The main array; every operation needs it.
+[in b]
+Second operand of matmul, solve and lstsq (the right-hand side b); the second array of an assembly operation.
+[in c, d, e]
+More arrays for concatenate and the stack operations, used in the order a, b, c, d, e. Other operations ignore them.
+[in axis]
+Direction for concatenate / stack (0 = along the rows); replaces the inspector's Axis.
+[out result]
+The array the operation gives: product, inverse, x, eigenvectors, U, Q, L, or the assembled array.
+[out scalar]
+The number the operation gives: determinant, norm, condition number; the rank for lstsq.
+[out extra]
+Everything else, as a list of (name, value): eigenvalues, S and Vh, R, residuals. Pick one of them with a Generic Display node.

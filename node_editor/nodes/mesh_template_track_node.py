@@ -96,6 +96,7 @@ from node_editor.base_node import BaseNode
 from node_editor.execution import ExecutionMode
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip
 from node_editor.video_frame_reader import VIDEO_EXTS, VideoFrameReader
 from node_editor.nodes.template_match_node import TEMPLATE_MATCH_TIPS
@@ -3379,7 +3380,7 @@ class MeshTemplateTrackNode(BaseNode):
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", _HELP_TEXT)
+        insert_help(txt, _HELP_TEXT, self.NODE_TYPE)
         txt.configure(state="disabled")
         popup.bind("<Escape>", lambda _e: popup.destroy())
         self._help_popup = popup

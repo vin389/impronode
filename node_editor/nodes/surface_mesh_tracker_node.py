@@ -24,6 +24,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.job_progress import run_job
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory, get_project_file_path
+from node_editor.node_help import show_node_help
 from node_editor.tooltip import add_tooltip
 from node_editor.tracking_ui import Form, ZoomView, pin_table
 
@@ -479,7 +480,7 @@ class SurfaceMeshTrackerNode(BaseNode):
                    ("Resume", lambda: self._safe(lambda: self.run(resume=True)),
                     "Continue a partly done result (after Cancel or a crash) from its last photo."),
                    ("Load ...", self._load, "Load a result file (.npz) saved by this node."),
-                   ("Help", lambda: messagebox.showinfo("Surface Mesh Tracker", HELP_TEXT, parent=parent),
+                   ("Help", lambda: show_node_help(parent, self),
                     "How the node works.")])
         f.info(self._info_var, "Per camera: photos done / selected, tracked points, share of successful matches, "
                                "median match quality (ZNCC) and neighbour-check fixes.")

@@ -1,0 +1,54 @@
+[what]
+Finds how one camera forms its image: camera matrix (fx, fy, cx, cy), lens distortion and pose (rvec, tvec).
+1. Model:  X_camera = R(rvec) X_object + tvec ;  x = X/Z, y = Y/Z ;  distortion (k1, k2, p1, p2, k3 ...) ;  u = fx x'' + cx,  v = fy y'' + cy.
+2. The parameters are chosen so that the weighted sum of squared errors in pixels is smallest. Errors come from up to four sources: points with known X, Y, Z; points with one unknown coordinate '?'; image points of straight 3D lines (distance to the straight line after removing the distortion); chessboard corners.
+[design]
+On a large test specimen a chessboard often cannot be photographed everywhere, and not every coordinate can be measured. So whatever is known is used together: a few surveyed points, straight edges, partly known coordinates and board photos. Where OpenCV can solve the problem it does; otherwise a general least-squares solver, started from OpenCV, takes over. With one image not every parameter can be determined, so each can be fixed. Errors are shown per point and as arrows on the image, because a good RMS alone does not prove a good calibration. For several cameras use Camera Calibration 2.
+[in image]
+The image that shows the points, RGB or grey. An image file can be opened in the inspector instead.
+[in obj_pts]
+Object coordinates X, Y, Z of the points, (N, 3); NaN = unknown. Goes into the table with 'From input pins'.
+[in img_pts]
+Measured image points u, v, (N, 2), pixels, in the same order as 'obj_pts'.
+[in cam_params_in]
+A camera to start from, as one camParams row; an alternative to 'cmat in' and 'dvec in'.
+[in cmat_in]
+Camera matrix (3, 3) to start from.
+[in dvec_in]
+Distortion coefficients to start from.
+[in files]
+Chessboard photos or videos, one path per line.
+[out cam_params]
+Everything in one row: image size, rvec, tvec, camera matrix, distortion. The form most other nodes read.
+[out cmat]
+Camera matrix, (3, 3), pixels.
+[out dvec]
+Distortion coefficients, (1, n), in the order of OpenCV.
+[out rvec]
+Rotation vector of the world-frame view, (3, 1), radians.
+[out tvec]
+Translation of the world-frame view, (3, 1), in the length unit of the object points.
+[out rms]
+RMS of all errors, pixels.
+[out rms_types]
+RMS by kind: [known points, '?' points, lines, chessboard]; NaN = none.
+[out img_size]
+[width, height] in pixels.
+[out obj_pts]
+Object points that were used, (N, 3), with the '?' solved.
+[out img_pts]
+Their measured image points, (N, 2).
+[out proj_pts]
+Where the result projects them, (N, 2).
+[out pt_err]
+Distance between measured and projected point, (N,), pixels.
+[out rvecs, tvecs]
+Pose of every checked chessboard image, (n, 3).
+[out cb_err]
+RMS error of every chessboard image, (n,), pixels.
+[out cb_obj_pts]
+Object points of the board corners, (n, M, 3); NaN rows fill up images with fewer corners.
+[out cb_img_pts]
+Image points of the board corners, (n, M, 2).
+[out vis_image]
+The image with points, projections, errors, lines and grids drawn on it.

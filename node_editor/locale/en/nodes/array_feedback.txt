@@ -1,0 +1,14 @@
+[what]
+Gives an array back to the start of the graph one step later:
+  first pass after a reset:   next = init
+  every later pass:           next = the 'current' that came out of the previous pass
+[design]
+Tracking and other iterations need the result of step k as the start of step k + 1, but links must not form a direct circle. This node breaks the circle by delaying the data by one pass. Changing 'init' restarts the iteration by itself, because the old state no longer belongs to it.
+[in init]
+Start value, for example the point positions in the first photo.
+[in current]
+Result of this pass, usually the output of the node being iterated (for example next_pts of Optical Flow).
+[in reset]
+A new event makes the next pass start from 'init' again.
+[out next]
+The array to use in this pass.

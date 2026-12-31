@@ -1,0 +1,14 @@
+[what]
+Resamples an image with a coordinate map: the pixel at (x, y) of the result is read from the source image at the place given by the maps,
+  out(x, y) = image( map1(x, y), map2(x, y) )
+Places between pixels are interpolated; places outside the image are filled as chosen (cv2.remap).
+[design]
+The maps say, for every pixel of the RESULT, where to look in the source. So the result has no holes, and any geometric change (undistortion, rectification, flattening a curved surface) is one table that is computed once and used for all photos. Images and maps come from pins because they are data; interpolation and border are settings because they stay the same for a whole project.
+[in image]
+The source image.
+[in map1]
+x coordinates to read from, one per output pixel (float32), or a combined map of type CV_16SC2 that holds both x and y. For example map1 of Undistortion.
+[in map2]
+y coordinates to read from. Not needed when map1 is a combined map.
+[out image_out]
+The resampled image; its size is the size of the maps.

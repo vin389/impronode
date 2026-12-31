@@ -1,0 +1,19 @@
+[what]
+Shows how reliable tracked points are, drawn on the photos. The true positions are not known, so signs of an error are computed for every point and photo:
+- neighbour deviation = displacement - plane fitted to the displacements of the 8 neighbours
+- time jitter = ( p(k) - (p(k-1) + p(k+1)) / 2 ) * sqrt(2/3)
+- 1 - ZNCC of the match, and the share of lost photos
+[design]
+A field of strain looks smooth or grainy for many reasons; this node answers whether the tracking is one of them, before any 3D calculation. A real crack or buckle also deviates from its neighbours, which is why the values are shown on the photo itself. A wrong match usually shows in several quantities at once.
+[in tracks]
+Track set from Surface Mesh Tracker or, better, 'tracks_out' of Camera Motion Correction.
+[in cam_params]
+The cameras; needed with 'tracks_out' to draw the points at the right place of the photos.
+[in photo_t]
+Time of every photo of every camera, (C, n), from Common Timeline.
+[in names]
+Camera names of the rows of 'photo_t'.
+[out image]
+The picture last drawn.
+[out point_err]
+RMS over time of the chosen quantity, (cameras, points); after Analyze.

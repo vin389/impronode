@@ -1,0 +1,22 @@
+#source: e38f10fd0db3
+Camera Params Convert
+=====================
+在 'camParams'（把一部相機的「所有」參數放在一個向量，一條連線就能傳送整部相機）與其個別部分之間轉換。
+
+camParams LAYOUT 排列方式（一部相機，float64，長度 17 + n）
+  [0]  [1]     [2:5]  [5:8]  [8:17]            [17:]
+  w    h       rvec   tvec   相機矩陣（逐列）  畸變（n = 4、5、8、12 或 14）
+  rvec / tvec：OpenCV 慣例，X_camera = R(rvec) X_world + tvec。
+  多部相機：(n_cameras, 17 + n_max)，每部相機一列，較短的畸變補零；整列 NaN = 沒有參數的相機。
+
+DIRECTION 轉換方向
+  camParams 輸入有接線 -> 拆開：imgSize [w, h]、rvec (3, 1)、tvec (3, 1)、cmat (3, 3)、dvec (1, n)
+  否則 -> 把各部分輸入組合成 camParams
+  camParams 輸出一律為 2 維 (n_cameras, 17 + n)。
+
+CAMERA 相機（inspector）
+  all：所有相機。只有一部相機時，各部分為單一陣列（與 Camera Calibration node 的輸出相同）；多部時為清單，每部相機一項（沒有參數的相機為 None）。
+  1, 2：只輸出該相機（單一陣列；camParams 輸出為 (1, L)）。
+
+PACKING SEVERAL CAMERAS 組合多部相機
+  各部分輸入可以是單一值或清單（或堆疊的陣列：imgSize (n, 2)、rvec / tvec (n, 3)、cmat (n, 3, 3)、dvec (n, k)）。單一值會用於所有相機。缺少 rvec / tvec 時該處為 NaN；cmat 為必要。

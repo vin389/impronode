@@ -1,0 +1,38 @@
+#source: cd41b582f2e0
+Array Algebra Node
+
+用途：
+- 以單一 node 提供一組精選的 NumPy 陣列與線性代數運算，從 inspector 選擇，不需要為每個 numpy 函式各做一種 node。
+
+輸入 Pins：
+- a [ARRAY]：主要陣列（所有運算都需要）。
+- b, c, d, e [ARRAY，可不接]：其他陣列。
+    * matmul / solve / lstsq 需要 'b' 作為第二個運算元。
+    * concatenate / stack / hstack / vstack / dstack 會依 a、b、c、d、e 的順序使用所有已接線的陣列。
+    * 其他運算只使用 'a'，忽略 b 到 e。
+  這個 node 最多支援 5 個陣列。需要更多時，再接一個 Array Algebra node，把前一個的 'result' 接到它的 'a'。
+- axis [SCALAR，可不接]：以單一整數取代 inspector 的 Axis 欄位。只對 concatenate / stack 有意義。
+
+輸出 Pins：
+- result [ARRAY]：主要的陣列結果（反矩陣、乘積、串接或堆疊後的陣列、轉置、特徵向量、solve 的 x、lstsq 的 x、SVD 的 U、QR 的 Q、Cholesky 的 L）。只有選定的運算會產生主要陣列時才有值。
+- scalar [SCALAR]：主要的純量結果（行列式、範數、條件數）。只有運算會產生純量時才有值。lstsq 另外在此輸出數值秩。
+- extra [ANY]：由 (name, value) 組成的 Python 清單，包含所有不適合放在 'result' 或 'scalar' 的次要結果，例如 eig 的特徵值、SVD 的 S 與 Vh、QR 的 R，以及 lstsq 的 residuals / rank / singular_values。這個 pin 的型別是 ANY，只能接到另一個 ANY 型別的輸入 pin，用途是查看與記錄，不是接到下游 node 的 ARRAY / SCALAR pin。
+
+Dtype 規則：
+- 線性代數運算（inv、matmul、det、eig、solve、lstsq、svd、qr、cholesky、norm、cond）會把輸入轉成 float64，因為 NumPy 的線性代數函式需要浮點數。
+- 組合運算（concatenate、stack、hstack、vstack、dstack、transpose）保留每個輸入陣列原本的 dtype，因此也能用於影像等非數值代數的資料。
+
+Inspector 設定（只在與選定運算有關時顯示）：
+- Axis：單一整數，用於 Concatenate / Stack（預設 0）與 Norm（空白 = None，也可填一個整數）。axis pin 有接線時以 pin 為準。
+- Axes（僅 transpose）：以逗號分隔的整數，表示新的軸順序，例如 "1,0,2"。空白 = 反轉所有軸（NumPy 轉置的預設行為）。
+- ord / p（Norm、Condition Number）：空白 = None（預設的 2-範數）；或填一個數字；或 fro、nuc、inf、-inf 之一。
+- Mode（僅 QR）：reduced（預設）、complete、r 或 raw。
+- Full matrices（僅 SVD）：核取方塊，預設勾選。
+- rcond（僅 Least Squares）：空白 = None（NumPy 建議的預設值）；或填一個數字。
+
+注意事項：
+- 缺少必要的輸入，或 NumPy 產生的任何錯誤（inv / solve / cholesky 遇到奇異矩陣、concatenate 的形狀不符等），都會被攔下並顯示在狀態列，不會中斷資料流程。
+- 只要上游改變，這個 node 就會重算，和一般的 SYNC node 相同（沒有觸發控制）。如果矩陣非常大而不希望如此，日後可以比照 Optical Flow 與 Template Match 的緩衝與邊緣偵測做法，另外加入以 trig 控制的版本。
+
+鍵盤快速鍵：
+Ctrl-H / Ctrl-h - 顯示這個說明視窗。

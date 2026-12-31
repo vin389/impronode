@@ -1,0 +1,83 @@
+#source: 321855f264e9
+Structural Mesh Viewer
+=======================
+
+PURPOSE 用途
+-------
+分析結構（梁、柱、牆等）上結構化表面網格（mp x nq 個點，追蹤 nt 個時間步）的動態形狀。把每一格的運動分解為：
+  (a) 6 自由度剛體運動（平移 + 旋轉，以 t=0 為固定基準的 Kabsch 演算法，大旋轉仍精確）
+  (b) 局部（扣除剛體運動後的）變形，以 t=0 時一次決定的局部 x'-y'-z' 座標表示（x' = 面內較寬的方向，y' = 面內另一方向，z' = 面外法線）
+並由局部面內位移場估計 Q4 薄膜應變場（eps_xx、eps_yy、gamma_xy、von Mises 等效應變），以 t=0 的形狀為零應變基準。
+
+INPUT PINS 輸入
+----------
+points        ARRAY（必接）
+    形狀 (nt, mp, nq, 3)：nt 個時間步、mp x nq 結構化網格點，每點為 [x,y,z]（「全域」/ 世界座標）。支援 NaN 點（追丟），並往下游傳遞為 NaN。
+
+x_hint        ARRAY（可不接，形狀 (3,)）
+    x' 的大略方向，只用來決定 PCA 的正負號。
+
+normal_hint   ARRAY（可不接，形狀 (3,)）
+    表面大略的朝外法線，對 z' 有相同作用。
+
+img_files     list[str]（可不接）
+    物體照片的路徑清單，每個時間步一張：img_files[0] 對應 t=0，img_files[1] 對應 t=1，依此類推。作為 "Field Pcolor on Image" 分頁的背景。需要時才從磁碟讀取（RGB、uint8、2D 灰階或 3D）。
+
+cmat          ARRAY（可不接，3x3）
+    相機內參矩陣，只用於 "Field Pcolor on Image"。
+
+dvec          ARRAY（可不接）
+    相機畸變係數，只用於 "Field Pcolor on Image"。
+
+rvec, tvec    ARRAY（可不接，形狀 (3,) 或 (3,1)）
+    相機外參的旋轉（Rodrigues）與平移，座標系必須與 points pin 的世界座標「相同」。只用於 "Field Pcolor on Image"。
+
+OUTPUT PINS 輸出
+-----------
+local_coords     ARRAY (nt, mp, nq, 3)：每點每格的局部 x',y',z'
+rbm_translation  ARRAY (nt, 3)：每格的形心位置，即剛體運動的平移時間序列
+rbm_rotation     ARRAY (nt, 3)：每格的 Rodrigues 旋轉向量（t=0 -> t），即剛體運動的旋轉時間序列
+strain_fields    ARRAY (nt, mp-1, nq-1, 4, 4)：每個單元、每個高斯點（2x2 積分）的 [eps_xx, eps_yy, gamma_xy, von_mises]，即高斯點的應變時間序列（以第一軸選擇某一格）
+ready            SCALAR：分解計算成功後為 1.0
+
+METHOD NOTES 方法說明（採用數值前請先閱讀）
+--------------------------------------------
+- t=0 局部座標：以 t=0 形心為中心做 PCA（各點權重相同）。最小特徵值的軸 -> z'；其餘兩軸較大者 -> x'。有提供 x_hint / normal_hint 時用來決定正負號。
+- 每格的剛體旋轉：Kabsch 演算法（SVD 正交 Procrustes），只使用 t=0 與第 t 格「都」有效的點，固定以 t=0 為基準，大旋轉仍精確，沒有逐格漂移。
+- 共同有效點少於 3 個的影格維持 NaN。
+- 應變：Q4 等參薄膜 B 矩陣由 t=0 的局部幾何計算「一次」（共旋假設）。von Mises 等效應變採用與 Poisson 比無關的 DIC/GOM 慣例：
+      eps_vm = (2/sqrt(3)) * sqrt(e1^2 + e1*e2 + e2^2)
+  不計算應力（沒有假設材料性質）。
+- Recompute 為同步執行；nt*mp*nq 很大時畫面可能短暫停頓。
+
+INSPECTOR TABS 分頁
+--------------
+Data & Decomposition：方向提示、Recompute 按鈕、狀態 / 診斷，以及 Status 下方的「時間序列圖」：最多 6 條曲線，可選 6 自由度剛體運動（平移 X/Y/Z、旋轉 X/Y/Z），或選定網格點 (i, j) 的 Global/Local X/Y/Z，各自可設為 Coordinate 模式（原始值）或 Displacement 模式（value(t) - value(0)）。每條曲線有自己的顏色、標記、標記大小與線寬；Y 軸可自動或手動設定最小 / 最大值；垂直虛線跟隨目前的時間影格。平移 / 縮放與 Section Plot / Field Pcolor 相同。
+3D Animation：可旋轉檢視的動態形狀。Global/Local 檢視、各軸放大（僅 Local）、可選彩色表面（單元平均場、色彩對應、色彩範圍）並有近似的隱藏面消除，左下角有全域座標軸圖示與網格編號標示。
+Section Plot：沿一個網格方向的 Lagrange（隨材料固定）剖面，2D 動態曲線，可放大。
+Field Pcolor：在攤平的局部 x'-y' 網格上，以動態色彩圖顯示位移或應變場，可選單元平均或每個高斯點。
+Field Pcolor on Image：把同一個場上色並變形貼到「實際的」相機照片上：以 cv2.projectPoints 與 cmat/dvec/rvec/tvec 把目前影格的「全域」3D 網格點投影成影像像素座標，彩色網格看起來就像貼在照片中的實物上。有疊圖的 Transparency 滑桿。此處每個高斯點的解析度使用各單元邊中點 / 中心的真正雙線性內插 3D 位置（而不是抽象的編號格網），因此投影的子四邊形在幾何上是正確的。
+
+各分頁左側設定與右側檢視之間的分隔線可以拖曳；放大視窗時右側會自動填滿多出的空間。
+
+MOUSE CONTROLS 滑鼠操作（Time Series / Section Plot / Field Pcolor / Field on Image）
+-----------------------------------------------------------------------------
+左鍵拖曳    平移
+滑鼠滾輪    以游標為中心縮放
+雙擊        恢復到完整資料範圍
+
+MOUSE CONTROLS (3D Animation) 滑鼠操作（3D 動畫）
+-------------------------------
+左鍵拖曳    旋轉（繞目前的平移中心）
+右鍵拖曳    平移
+滑鼠滾輪    縮放
+
+TIME CONTROL BAR 時間控制列
+-----------------
+|<  Prev  Play  Play & Save...  Stop  Next  >|   以及時間滑桿。
+
+"Play & Save..." 會先開啟 Video Recording Settings 對話框（Quality 0-100、平行編碼的條帶數 -1 = 自動，以及 Start frame / End frame 範圍，預設為完整序列 0 到 nt-1；已填好適當的預設值，可直接按 OK），再開啟存檔對話框，然後從 Start 到 End（包含頭尾，例如 Start=100、End=200 會儲存 101 格）逐格擷取整個 inspector 視窗的畫面，並以 FPS 欄位的數值編碼，與實際擷取 / 編碼花費的時間無關。需要 Pillow 的 ImageGrab。
+
+KEYBOARD SHORTCUT 鍵盤快速鍵
+-----------------
+Ctrl-H / Ctrl-h -- 顯示這個說明視窗。

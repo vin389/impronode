@@ -1,0 +1,11 @@
+[what]
+把兩個數字相加：result = A + B。
+兩個輸入都要有值才會計算。只收到其中一個時，node 保留上一次的結果，也不會觸發後面的 nodes。
+[design]
+最小的算術 node，用來加上偏移量、把兩個計數相加，或測試連線。陣列運算請用 Array Algebra，任意 Python 運算式請用 Generic Display。
+[in in1]
+第一個數 A。
+[in in2]
+第二個數 B。
+[out result]
+A 與 B 的和。

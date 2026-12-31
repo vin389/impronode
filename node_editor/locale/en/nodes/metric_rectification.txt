@@ -1,0 +1,32 @@
+[what]
+Turns photos of a flat or cylindrical surface into images in which one pixel always means the same length and the axes always point the same way, as if a scanner had been moved over the surface:  1 pixel = 1 / ppx.
+For every photo the position of the surface is computed from its measured 3D points. Every pixel of the result is a point on that surface; it is projected into the photo with the camera model (distortion included), and the colour is read there. A cylinder is unrolled by arc length, s = R theta.
+[design]
+Displacements tracked in ordinary photos are in pixels whose size changes with distance and angle. In these images they are in millimetres. The surface moves with its points, so the large rigid motion is already taken out; what remains is relative to the anchor point. Shape, density and area are fixed for the whole series, so that all images can be compared.
+It is assumed that the material stays ON the surface: bulging is not seen, and appears as a small false in-plane displacement.
+[in cam_params]
+The cameras, one row each.
+[in points]
+Measured points of the surface: (N, 3) for all photos, or (S, N, 3), one set per photo.
+[in frame]
+Number of the photo to show, from 1.
+[in image]
+That photo of the preview camera, for 'image_out'.
+[in files]
+The photo files for 'Rectify all photos': a list, or one list per camera.
+[out image_out]
+The rectified image of the shown photo.
+[out map1]
+Its lookup table for x (Remap); -1 = outside the photo.
+[out map2]
+Its lookup table for y (Remap).
+[out rect_params]
+[shape (0 plane, 1 cylinder), ppx, W, H, col0, row0, radius]: pixel (j, i) is the surface point ((j - col0) / ppx, (row0 - i) / ppx).
+[out pose]
+Position of the surface in every photo, (S, 4, 4), surface to world.
+[out residual]
+Distance of every point from where the rigid surface expects it, (S, N).
+[out flags]
+1 = photo with a problem (a point that defines the axes was bad), (S,).
+[out files]
+The rectified files, one list per camera, after 'Rectify all photos'.

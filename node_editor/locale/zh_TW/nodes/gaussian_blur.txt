@@ -1,0 +1,18 @@
+[what]
+平滑影像：每個像素變成周圍像素的加權平均，權重呈鐘形曲線，
+  w(dx, dy) ~ exp( -dx² / (2 sigmaX²) - dy² / (2 sigmaY²) )
+計算範圍為 ksize x ksize 像素（cv2.GaussianBlur）。
+[design]
+在追蹤或特徵偵測之前降低雜訊，代價是損失細節。參數可直接在 node 上設定；pin 有接線時以 pin 的值為準，因此可由流程改變參數。
+[in image]
+輸入影像，灰階或彩色皆可。
+[in ksize]
+計算範圍的邊長（像素），須為奇數。約 6 sigma + 1 可涵蓋整個鐘形曲線；更大只是多花時間，太小則會截斷曲線。
+[in sigma_x]
+x 方向鐘形曲線的寬度（像素）。越大越平滑。
+[in sigma_y]
+y 方向的寬度；0 = 與 sigmaX 相同。
+[in border]
+影像邊緣以外的像素如何補上，為 OpenCV 的編號；4 = 鏡射（REFLECT_101）。
+[out image]
+平滑後的影像，大小與型別不變。

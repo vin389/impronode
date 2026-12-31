@@ -50,6 +50,7 @@ from node_editor.base_node import BaseNode
 from node_editor.execution import ExecutionMode
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip
 from node_editor.nodes.image_display_nodes import ARUCO_DICT_NAMES, _aruco_center
 
@@ -1232,7 +1233,7 @@ Coordinates follow OpenCV: (0, 0) is the centre of the top-left pixel.
         top.geometry("720x640")
         txt = tk.Text(top, font=("Courier", 9), wrap="word")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", self.HELP_TEXT)
+        insert_help(txt, self.HELP_TEXT, self.NODE_TYPE)
         txt.configure(state="disabled")
         top.bind("<Escape>", lambda _e: top.destroy())
 

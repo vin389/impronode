@@ -1,0 +1,24 @@
+[what]
+Finds the image point of every node of a regular surface mesh in every camera. The nodes lie on a nominal plane  O + u e_u + v e_v. Each photo is resampled on that plane ("ortho image"), using the camera parameters; points that really lie on the plane then coincide in all cameras, and points a little off it are shifted a little. A template around each node in one camera is searched in the others by normalised correlation (ZNCC), to a fraction of a pixel. The found image points are triangulated, and cameras with a large reprojection error are dropped.
+[design]
+Two cameras see a wall under different angles, so a square in one photo is a trapezium in the other, and direct matching fails. On the common plane the patterns look alike. The plane needs to be only roughly right; the first result can be used to improve it. Whatever cannot be matched is NaN with a reason, instead of a wrong value. The result starts the tracking of the whole test (Surface Mesh Tracker).
+[in cam_params]
+The cameras, one row each, all in the same world system.
+[in images]
+One photo per camera, as a list. Without it the files are read.
+[in files]
+One photo file per camera, as a list, in the order of cam_params. Replaces the 'Photos' box.
+[out img_pts]
+Image points, (C, N, 2), pixels of the original photos; NaN = not used or not seen.
+[out grid_shape]
+[rows, columns] of the mesh; N = rows * columns, row by row, v and u increasing.
+[out uv]
+Coordinates of the nodes in the plane, (N, 2).
+[out obj_pts]
+The nodes on the (improved) nominal plane in world coordinates, (N, 3).
+[out conf]
+Match quality ZNCC per camera, (C, N); 1 in the reference camera.
+[out status]
+Number of cameras used per node, (N,); 0 = no match, -1 = masked, -2 = no camera sees it with enough texture.
+[out xw]
+The measured 3D position of each node, (N, 3).

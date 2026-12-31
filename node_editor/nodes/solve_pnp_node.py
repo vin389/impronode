@@ -12,7 +12,7 @@ import os
 import re
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 import numpy as np
 
@@ -23,6 +23,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.pnp_views_ui import PnpViews
 from node_editor.project_context import get_project_directory
+from node_editor.node_help import show_node_help
 from node_editor.tooltip import add_tooltip
 from node_editor.tracking_ui import Form, pin_table
 
@@ -310,7 +311,7 @@ class SolvePnPNode(PnpViews, BaseNode):
         f.entry("leave out", self._vars["leave_out"], TIPS["leave_out"], on_enter=self._recompute)
         f.entry("max error px", self._vars["max_err"], TIPS["max_err"], on_enter=self._recompute)
         f.buttons([("Apply", self._recompute, "Read the table again and solve every camera."),
-                   ("Help", lambda: messagebox.showinfo(self.DISPLAY_NAME, HELP_TEXT, parent=parent),
+                   ("Help", lambda: show_node_help(parent, self),
                     "How the node works.")])
         f.info(self._info_var, "Per camera: RMS reprojection error of the used points and the camera's position.", 430)
         cols = ("use", "err", "dX", "dY", "dZ", "ray")

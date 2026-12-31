@@ -1,0 +1,24 @@
+[what]
+計算 3D 點在已校正相機的照片中會出現在哪裡：
+  Xc = R(rvec) X + t；x = Xc / Zc、y = Yc / Zc；以 dvec 對 (x, y) 加上畸變；
+  u = fx x_d + cx，v = fy y_d + cy
+[design]
+相機模型的正向計算（cv2.projectPoints）。比較投影點與量測的影像點，可以判斷校正或三角測量的好壞；也能為已知點的追蹤提供起始位置。個別接線的 rvec、tvec、cmat、dvec 優先於 cam_params 中的值，因此可以例如把變動的姿態與固定的內參組合使用。
+[in obj_pts]
+世界座標中的 3D 點 (N, 3)。
+[in cam_params]
+一部相機的所有參數合成一個向量。
+[in rvec]
+世界座標到相機座標的旋轉向量（弧度）。
+[in tvec]
+世界座標到相機座標的平移，單位與 3D 點相同。
+[in cmat]
+3 x 3 相機矩陣。
+[in dvec]
+畸變係數（4、5、8、12 或 14 個）。
+[in aspect_ratio]
+只影響 'jacobian' 中對 fx 與 fy 的導數；0 = 兩者各自獨立。
+[out img_pts]
+影像點 (N, 2)，以像素為單位。
+[out jacobian]
+所有影像座標對旋轉、平移、焦距、主點與畸變的導數，用於估計不確定度。

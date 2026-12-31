@@ -1,0 +1,61 @@
+#source: ec1595e0cedd
+Project Points Node
+===================
+
+PURPOSE 用途
+-------
+包裝 cv2.projectPoints()，以校正過的相機模型把 3D 物體點投影成 2D 影像座標。
+
+等同於：
+    imagePoints, jacobian = cv2.projectPoints(
+        objectPoints, rvec, tvec, cameraMatrix,
+        distCoeffs, aspectRatio=aspectRatio)
+
+INPUT PINS 輸入
+----------
+cam_params   ARRAY（可不接）
+    相機（camParams，見 CONVENTIONS.md）：影像大小、rvec、tvec、cmat、dvec 合成一個向量。下方個別 pins 沒有提供的部分都由它補上；有接線的 rvec / tvec / cmat / dvec pin 優先（例如內參取自 cam_params，每一格的姿態取自 rvec / tvec）。畸變會保留到最後一個非零係數為止（包含 k4 ... tau_y）。
+obj_pts      ARRAY（必接）
+    3D 物體點。可接受的形狀：
+      (N, 3)：N 個點，每個為 [X, Y, Z]
+      (N, 1, 3)：OpenCV 慣例
+      (N*3,)：攤平的 1 維陣列，自動重塑
+    自動轉成 float64。元素總數不是 3 的倍數時會報錯，不產生輸出。
+
+rvec         ARRAY（必接）
+    旋轉向量（Rodrigues），形狀 (3,)、(3,1) 或 (1,3)，自動轉成 float64 與 (3,1)。
+
+tvec         ARRAY（必接）
+    平移向量，形狀 (3,)、(3,1) 或 (1,3)，自動轉成 float64 與 (3,1)。
+
+cmat         ARRAY（必接）
+    3x3 相機矩陣（內參），自動轉成 float64 與 (3,3)。
+
+dvec         ARRAY（必接）
+    畸變係數，長度為 OpenCV 支援的 4、5、8、12 或 14，自動轉成 float64 與 (1,N)。
+
+aspect_ratio SCALAR（可不接）
+    固定長寬比所用的參數。預設 0（不固定），傳給 cv2.projectPoints() 的 aspectRatio。有接線時取代 inspector 的數值。
+
+OUTPUT PINS 輸出
+-----------
+img_pts      ARRAY
+    投影後的 2D 影像座標，形狀 (N, 2)，float64，每列為 [u, v]，以像素為單位。
+
+jacobian     ARRAY
+    cv2.projectPoints() 傳回的 Jacobian 矩陣，形狀 (N*2, 14+N*3)，各欄的意義見 OpenCV 文件。可用於不確定度傳遞與敏感度分析。
+
+INSPECTOR SETTINGS 設定
+------------------
+Aspect ratio
+    aspect_ratio 輸入 pin 沒有接線時使用的預設值。可為任何浮點數，通常是 0.0（停用）或 1.0。
+
+NOTES 注意事項
+-----
+- 必須接齊所有必要輸入才會產生輸出；缺少的輸入會顯示在狀態列。
+- 輸入的形狀與 dtype 會自動轉換，可直接連接校正 nodes 的陣列，不必手動重塑。
+- jacobian 輸出為 OpenCV 的原始結果，沒有做任何正規化或處理。
+
+KEYBOARD SHORTCUT 鍵盤快速鍵
+-----------------
+Ctrl-H / Ctrl-h：顯示這個說明視窗。

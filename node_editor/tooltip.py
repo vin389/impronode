@@ -12,6 +12,9 @@ All tooltips can be switched off (set_tooltips_enabled; e.g. when they
 cover something important); the choice is remembered per user in
 ~/.impronode/settings.json.
 
+LANGUAGE. Write the text in English; it is translated when it is shown
+(see i18n.py: the translation goes into locale/<lang>/tooltips.json).
+
 WIDGET NAMES. The last line of every tooltip is "(widget name: X)": a
 name a user / developer can quote to refer to the widget exactly (e.g.
 when asking an AI coder to change it). X = "<node type>__<widget>", made
@@ -40,11 +43,30 @@ _WRAP_CHARS = 60
 _SETTINGS = Path.home() / ".impronode" / "settings.json"
 
 
-def _load_enabled() -> bool:
+def read_settings() -> dict:
+    """The user's settings file as a dict ({} when missing or damaged)."""
     try:
-        return bool(json.loads(_SETTINGS.read_text(encoding="utf-8")).get("tooltips", True))
-    except (OSError, ValueError, AttributeError):
-        return True
+        data = json.loads(_SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_setting(key: str, value) -> None:
+    """Change one setting, keeping the others. A failure is not reported: the
+    choice then holds until the program ends."""
+    try:
+        data = {**read_settings(), key: value}
+        _SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _SETTINGS.with_name(_SETTINGS.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, _SETTINGS)
+    except (OSError, ValueError):
+        pass
+
+
+def _load_enabled() -> bool:
+    return bool(read_settings().get("tooltips", True))
 
 
 _enabled = _load_enabled()
@@ -60,17 +82,7 @@ def set_tooltips_enabled(enabled: bool) -> None:
     on_tooltips_changed() are told, e.g. to update their check boxes."""
     global _enabled
     _enabled = bool(enabled)
-    try:
-        data = json.loads(_SETTINGS.read_text(encoding="utf-8")) if _SETTINGS.exists() else {}
-        if not isinstance(data, dict):
-            data = {}
-        data["tooltips"] = _enabled
-        _SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-        tmp = _SETTINGS.with_name(_SETTINGS.name + ".tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, _SETTINGS)
-    except (OSError, ValueError):
-        pass
+    write_setting("tooltips", _enabled)
     for fn in list(_listeners):
         try:
             fn(_enabled)
@@ -255,8 +267,7 @@ class Tooltip:
     def __init__(self, widget, text: str, delay_ms: int = 500, name: str = ""):
         self._widget, self._delay = widget, delay_ms
         self.name = name
-        self.text = text                                 # as given (unwrapped)
-        self._text = self._wrap(text)
+        self.text = text                                 # as given: English, unwrapped
         self._after = None
         self._tip = None
         widget.bind("<Enter>", self._schedule, add="+")
@@ -271,7 +282,14 @@ class Tooltip:
 
     def set_text(self, text: str) -> None:
         self.text = text
-        self._text = self._wrap(text)
+
+    def shown_text(self) -> tuple[str, tuple]:
+        """(text in the current language, wrapped; its font)."""
+        from node_editor import i18n                     # (i18n imports this module)
+        text = i18n.tr_tooltip(self.text)
+        if text == self.text:
+            return self._wrap(text), ("Arial", 8)
+        return i18n.wrap_text(text, _WRAP_CHARS), (i18n.font_family("Arial"), 9)
 
     def _schedule(self, _e=None):
         self._hide()
@@ -291,7 +309,8 @@ class Tooltip:
             tip.wm_overrideredirect(True)
             box = tk.Frame(tip, bg="#ffffe0", relief=tk.SOLID, borderwidth=1)
             box.pack()
-            tk.Label(box, text=self._text, font=("Arial", 8), bg="#ffffe0", justify="left",
+            text, font = self.shown_text()
+            tk.Label(box, text=text, font=font, bg="#ffffe0", justify="left",
                      padx=4, pady=2).pack(anchor="w")
             if self.name:
                 tk.Label(box, text=f"(widget name: {self.name})", font=("Consolas", 7), fg="#7a7a7a",

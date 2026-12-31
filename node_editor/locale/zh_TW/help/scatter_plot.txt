@@ -1,0 +1,46 @@
+#source: 568c1a5ad0e3
+Scatter Plot 2D Node
+
+用途：
+- 繪製最多 4 條各自獨立的曲線，每條為一組 x/y 點，長度可以不同。使用真正的 matplotlib 繪圖，可嵌在 inspector 中，也可以開啟獨立視窗；調整設定時會即時產生等效的 matplotlib 原始碼。
+
+輸入 Pins：
+- curve1 .. curve4 [ARRAY，可不接]：任何 numpy 陣列。實際畫什麼由每條曲線的 x / y 運算式決定（見下方），因此陣列不一定要是 (n,2)。
+
+輸出 Pins：
+- （無）這是終端的視覺化 node。
+
+Inspector：每條曲線的設定（左側面板，每條曲線一個分頁）：
+- Enabled：是否在圖中畫出這條曲線。
+- Data source（單選）：
+    Data from pins cN   - 以兩個 numpy 運算式（x [ ] 與 y [ ]）從 pin 的陣列取出 x 與 y。下方的文字框停用。
+    Data from text box  - 每行一個點，"x y" 或 "x,y"。x / y 運算式欄位停用。
+- x / y 運算式：一般的 Python / numpy 運算式。pin 的陣列為 c1、c2、c3、c4，numpy 為 np。第 N 條曲線預設為 cN[:,0] 與 cN[:,1]（cN 為 (n,2) 陣列）。範例：
+    c1[:,1] - c1[0,1]            相對於第一筆的位移
+    (c1[:,1] - c1[0,1]) * 25.4   … 並從英寸換算為 mm
+    np.arange(len(c1))           以樣本編號作為 x
+    c2[:,1]                      曲線 1 的 y 取自 pin c2
+- 資料來源下方的文字會顯示點數；若運算式失敗、x 與 y 長度不同，或沒有東西可畫，則顯示 "Invalid data" 與簡短原因。
+- Legend name：圖例中的名稱。
+- Marker：形狀、大小、顏色。
+- Line：寬度、樣式、顏色。線寬設為 0 可隱藏連線，只顯示標記（純散佈圖）。
+
+Inspector：座標軸與格線設定：
+- X label / Y label / Title。
+- Axis scale：x 與 y 各可選 linear / log。對數軸不會畫出小於或等於零的值。
+- 格線開關、格線樣式、格線顏色。
+- 圖例開關、圖例位置。
+
+Inspector：右側面板：
+- 嵌入的即時 matplotlib 圖，每次 Apply / Compute 後重畫。圖上的滑鼠操作：
+    滾輪        - 以游標為中心縮放兩軸
+    Ctrl+滾輪   - 只縮放 x 軸
+    Shift+滾輪  - 只縮放 y 軸
+    左鍵拖曳    - 平移
+    雙擊        - 恢復成自動符合資料範圍
+  縮放或平移後的視野，在設定改變或新資料進來時會保留，直到雙擊重設為止（改變軸的比例類型也會重設）。
+- Generated code 文字框：完整可執行的 matplotlib 程式，能重現目前的圖（資料陣列直接寫在程式中），每次重畫時同步更新。
+- "Open in matplotlib window" 按鈕：依目前設定開啟真正獨立的 matplotlib 圖形視窗（plt.show(block=False)）。
+
+鍵盤快速鍵：
+Ctrl-H / Ctrl-h - 顯示這個說明視窗。

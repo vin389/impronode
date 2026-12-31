@@ -9,7 +9,7 @@ from node_editor.base_node import BaseNode
 from node_editor import recent_dirs
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
-from node_editor.tooltip import add_tooltip
+from node_editor.tooltip import add_tooltip, add_tooltips_by_text
 from node_editor.project_context import get_project_directory
 from node_editor import project_data
 
@@ -1085,6 +1085,20 @@ class ArrayViewerNode(BaseNode):
                   font=("Arial", 8),
                   command=self._copy_selected_csv).pack(
             side="right", padx=4)
+        add_tooltips_by_text(ctrl, {
+            "rows": "Rows to show and to send on, counted from 0: ':' = all, '0:10' = the first ten, '::2' = every "
+                    "second, '1,3' = these two.",
+            "cols": "Columns to show and to send on, written like the rows: ':' = all, '0:2', '1,3'.",
+            "reshape": "New shape of the selected values, e.g. '100, 2'. One number may be -1 (worked out from the "
+                       "others). Empty = keep the shape.",
+            "Apply": "Send the selection to the connected nodes.",
+        })
+        add_tooltips_by_text(pg, {
+            "Prev": "Show the rows before these.",
+            "Next": "Show the rows after these.",
+            "Copy full CSV": "Copy the whole array to the clipboard as CSV text, e.g. for a spreadsheet.",
+            "Copy selected CSV": "Copy only the selected rows and columns to the clipboard as CSV text.",
+        })
 
         # ── table ─────────────────────────────────────────────────
         tbl = tk.Frame(win)

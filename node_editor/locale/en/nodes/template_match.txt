@@ -1,0 +1,22 @@
+[what]
+Follows points by template matching: a rectangle around each point of the first image (the template) is moved over the second image, and the position with the best agreement wins (cv2.matchTemplate, for example the normalised correlation coefficient). The search starts on strongly reduced images with the full search range and is repeated with a small range on larger and larger ones. A quadratic surface through the best 3 x 3 values gives a fraction of a pixel.
+[design]
+Unlike optical flow it does not need a good start: it tries every position in the search range, so it can bridge large movements and low overlap in time. The price is less precision when the pattern turns or stretches. Its result is a good start value for a finer method. Confidence also looks at the second-best peak, because in repeating patterns a high correlation alone may be the wrong place.
+[in prev_img]
+The image in which the points are known.
+[in next_img]
+The image in which they are searched.
+[in prev_pts]
+The points in the first image, (N, 2), pixels.
+[in next_pts_init]
+Guessed positions in the second image, (N, 2); the search starts there. NaN = no guess for this point.
+[in trig]
+Compute once per new event. If an input is still missing, the event waits for it.
+[out next_pts]
+The points in the second image, (N, 2); NaN where the match failed.
+[out status]
+1 = the correlation reached 'min correlation', otherwise 0.
+[out confidence]
+Quality from 0 to 1, from the height of the peak and its distance to the second-best one.
+[out ctime]
+Computing time in seconds per point and pyramid level; column 0 = full resolution.

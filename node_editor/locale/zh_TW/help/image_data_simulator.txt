@@ -1,0 +1,22 @@
+#source: 90504fef1161
+Image/Data Simulator
+====================
+模擬最多 12 部針孔相機拍攝「一個」平面標靶，標靶繞某軸作剛體旋轉，或以正弦方式搖擺。輸出具有真值的資料 pins，並可選擇儲存繪製的影像。
+
+流程：編輯設定（左側分頁）-> 檢查線框（中間）與 3D 預覽（右側）-> 按 Apply。Apply 會立即計算資料（很快）、更新輸出 pins、儲存 <folder>/<data file>；若開啟 "Render images"，則在背景繪製影像（有進度列與 Cancel）。
+
+中間欄的線框檢視下方另有 "Preview this image" 按鈕：在背景為「選取」的相機、於「目前」預覽時間繪製正好一格影像，顯示在下方的 "Camera view (image)" 面板。繪製期間按鈕停用。拖曳可平移影像，滾輪縮放（最近鄰內插，高倍率時像素仍清晰）。
+
+Cameras 相機：位置、視線方向（相機 +z）、roll（0 = 相機 x 軸平行於世界 x-y 平面）、水平視角、影像大小、fps、開始時間（s）與畸變 k1 k2 p1 p2 k3 k4 k5 k6。
+Mesh 網格：4 個角點、兩個方向的格數，格點以透視（homography）或雙線性內插。點 / 標記 / 斑點位在正面（法線 = (c2-c1) x (c4-c1)）。
+Markers 標記：none / corner（2x2 棋盤格）/ aruco，以每個物體點為中心。
+Speckles 斑點：最多 4 種圓點（直徑、單位面積數量、顏色）。
+Motion 運動："rotation"（等角速度，deg/s）或 "sway"（正弦振盪，angle(t) = max angle * sin(2*pi*frequency*t)），各有自己的中心點與軸。兩種運動共用 "Simulated duration"。
+
+輸出（C 部相機、P 個點、S = 最多影格數）：
+  rvecs (C,3)、tvecs (C,3)、cmats (C,3,3)、dvecs (C,8)、img_sizes (C,2)
+  n_frames (C,)、time_arrays (C,S)、object_points (S,C,P,3)、image_points (S,C,P,2)
+  image_dir、data_file（字串）
+每部相機最後一格之後以 NaN 補齊，請用 n_frames 裁切。點位於相機後方、背面、影像之外（可選）或隨機遺失（可選）時，影像點為 NaN。.npz 檔另外包含 image_points_true（沒有雜訊與遺失）與 valid 遮罩（只表示幾何上的可見性，不含隨機遺失）。
+
+影像檔：<folder>/<pattern>.<ext>，pattern 可用欄位 {cam} 與 {frame}（從 1 起算），例如 cam{cam:02d}/frame_{frame:05d} -> cam01/frame_00001.png。資料夾盡可能以相對於專案檔的方式儲存。

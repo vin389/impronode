@@ -1,0 +1,21 @@
+#source: 144df5e7df58
+Point Mapping View
+==================
+在數部相機的照片中顯示相同的校正點（或網格點），並以線連接。
+
+WHICH POINTS BELONG TOGETHER 哪些點互相對應
+  img_pts 為一個陣列 (C, N, 2)：第 k 列在每部相機中是同一點（Surface Mesh Matcher、共同點）。
+  img_pts 為清單，每部相機一個 (N_c, 2) 陣列，且 obj_pts 為相同形式的清單（Camera Calibration 2 的 imgPtss / objPtss）：X, Y, Z 相同的點互相對應。
+
+FEWER LINES 減少線條
+  兩條線的「兩」端都在 'end distance' 之內時，視為相近（'auto' 依點的密度決定距離）。某條線的相近線（包含自己）達到 'lines per group' 條時，整組只畫一條。最密的地方優先；兩組相接處，組別可能較小。例如 lines per group 20 = 有 20 條以上的線並行處只畫一條。
+  較稀疏的區域會畫出所有線。因此錯誤的對應仍看得出來：它的一端不在鄰近線的端點附近。
+  Lines per group 1 = 畫出每條線。
+  'number at the line' 寫出該線代表多少條線。
+
+LAYOUT 排列
+  照片左右並排（row）、上下排列（column）或格狀排列（grid）。
+  'neighbours' 連接 1-2、2-3、3-4；'first camera' 連接 1-2、1-3、1-4；'all pairs' 連接每一對；也可自行指定：1-3 2-4。
+
+PHOTOS 照片
+  inspector 中每行一個檔案（camParams 順序），或 'files' pin，或 track set 的參考照片（'tracks' pin）。

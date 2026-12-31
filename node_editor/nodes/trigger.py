@@ -3,6 +3,7 @@ import tkinter as tk
 from node_editor.base_node import BaseNode
 from node_editor.execution import ExecutionMode
 from node_editor.pin_types import PinDef, PinSchema, PinType
+from node_editor.tooltip import add_tooltips_by_text
 
 
 class TriggerNode(BaseNode):
@@ -186,6 +187,16 @@ class TriggerNode(BaseNode):
 		tk.Label(parent, textvariable=self._status_var, font=("Arial", 9), fg="#7a4f14").grid(
 			row=5, column=0, columnspan=2, sticky="w", pady=(4, 0)
 		)
+		add_tooltips_by_text(parent, {
+			"Timer interval": "Time between two triggers of the timer, in seconds.\n"
+							  "Recommended: longer than the connected nodes need for one run.\n"
+							  "Too small: triggers come faster than the work gets done.\n"
+							  "Too large: only slower.",
+			"Timer trigger count": "The timer stops by itself after this many triggers. 0 = it goes on until you stop it.",
+			"Trigger Once": "Send one trigger now. The nodes connected to 'trigger' run once.",
+			"Start Timer": "Start or stop sending triggers at the interval above.",
+			"Reset Counters": "Set the counts of button and timer triggers back to 0.",
+		})
 
 		self._on_interval_text_changed()
 

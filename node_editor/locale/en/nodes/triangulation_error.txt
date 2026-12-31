@@ -1,0 +1,26 @@
+[what]
+Shows how well the viewing rays of the cameras meet. Every 3D point is placed where the sum of squared reprojection errors of all cameras is smallest. What is left over is shown:
+- per camera: reprojection error, distance of the ray from the point, shift of the point if this camera is left out
+- together: RMS error, 1-sigma uncertainty of the position from the ray directions and the pixel noise,  Cov = sigma^2 (J^T J)^-1 , the largest ray angle, the number of cameras
+[design]
+The size of an error alone does not tell its cause. Arrows with one common direction point to calibration or synchronisation; random ones to tracking noise; a small ray angle to a poor camera layout. Errors that were there before loading do not matter for displacements, so they can be taken off. Two cameras can agree and both be wrong; three check each other. The 3D close-up shows the rays passing each other at true scale.
+[in cam_params]
+The cameras with poses, one row each.
+[in img_pts_*]
+Image points of this mesh, (S, C, N, 2), or (C, N, 2) for one state; NaN = not seen.
+[in img_pts_0_*]
+Image points of this mesh in the initial state, (C, N, 2), for 'remove initial error'.
+[in grid_shape_*]
+[rows, columns] of this mesh; for coloured cells and the flat view.
+[in t]
+The times of the S rows, seconds.
+[in tracks]
+Track set; tells which photos to draw on.
+[in photo_t]
+Time of every photo of every camera, (C, n), from Common Timeline.
+[in names]
+Camera names of the rows of 'photo_t'.
+[out image]
+The picture last drawn.
+[out point_err]
+RMS over time of the chosen quantity, (cameras, points); after Analyze.

@@ -1,0 +1,43 @@
+#source: cc06b788d2fc
+Remap Node
+==========
+
+PURPOSE 用途
+-------
+包裝 cv2.remap()，依照一對逐像素座標對應表重新取樣影像（例如 cv2.initUndistortRectifyMap 產生的 map1/map2，也就是 Undistortion node 方法 B 輸出的對應表）。
+
+與 cv2.remap() 的函式參數不同，內插方法、邊界模式與邊界值在這裡「不是」輸入 pins，而是 INSPECTOR 設定。這是刻意的：對一個流程而言它們幾乎都是固定選擇（例如「一律線性內插、一律填黑色」），不會逐格改變，做成 pins 只會多三條每次都要接到常數的連線。每格不同的「資料」（image、map1、map2）用 pins 連接；「方式」則在 inspector 設定。
+
+INPUT PINS 輸入
+----------
+image   IMAGE（必接）
+    來源影像，RGB uint8，2 維或 3 維。
+
+map1    ARRAY（必接）
+    x 座標對應表（或定點格式的合併對應表），慣例與 cv2.remap 的 map1 相同，可直接接 Undistortion node 的 map1 輸出。
+
+map2    ARRAY（可不接）
+    y 座標對應表。map1 已包含兩者時（CV_16SC2 定點合併格式）不必接；大多數 float32 對應表則兩個都要接。
+
+OUTPUT PINS 輸出
+-----------
+image_out   IMAGE
+    重新取樣後的影像。
+
+INSPECTOR SETTINGS 設定
+-------------------
+Interpolation
+    Nearest / Linear / Cubic / Lanczos4 / Area，對應 cv2.INTER_*。預設為 Linear，適用於幾乎所有照片的重新取樣；Nearest 適合標籤或索引影像，因為混合數值沒有意義。
+
+Border mode
+    Constant / Replicate / Reflect / Reflect101 / Wrap。決定來源位置超出原影像時如何填補像素。Reflect101（cv2.BORDER_REFLECT_101）與 OpenCV 去畸變的預設相同，且不會像 Reflect 那樣重複邊緣像素。
+
+Border value
+    只在 Border mode = Constant 時使用。輸入一個數字（套用到所有通道）或三個以逗號分隔的數字（RGB 各通道），例如 "0"、"0, 0, 0" 或 "255, 0, 0"。
+
+Update 按鈕
+    以目前的 inspector 設定重新執行並把結果往下游傳送。適合在上游資料沒變、只改了設定時使用。
+
+KEYBOARD SHORTCUT 鍵盤快速鍵
+-----------------
+Ctrl-H / Ctrl-h -- 顯示這個說明視窗。

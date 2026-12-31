@@ -88,7 +88,7 @@ from scipy.optimize import minimize_scalar
 from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinDef, PinSchema, PinType
-from node_editor.tooltip import add_tooltip
+from node_editor.tooltip import add_tooltip, add_tooltips_by_text
 
 
 NAN_FILL_CHOICES = ("linear", "cubic", "nearest", "none (exclude gaps)")
@@ -913,6 +913,19 @@ class StereoSyncNode(BaseNode):
         plot_frame = tk.Frame(main_row)
         plot_frame.pack(side="left", fill="both", expand=True, padx=(8, 0))
         self._build_plots(plot_frame)
+        add_tooltips_by_text(parent, {
+            "Selected point": "The point shown in the plots and changed by the time shift slider (0 = the first).",
+            "Component": "Which coordinate of the selected point the trajectory plot shows.",
+            "t_shift range": "Slider: time shift of camera 2 for the selected point, updated when you release it. "
+                             "Boxes: the ends of the range, also used by Auto Align and Refine (press Enter).\n"
+                             "Recommended: a little more than the largest time difference you expect.\n"
+                             "Too small: the right shift is outside the range.\n"
+                             "Too large: coarse search; with repeated cycles it may lock on to the wrong one.",
+            "Apply": "Use the shown time shifts for the node's outputs. Until then this window is only a preview.",
+            "Link horizontal axis": "Zooming one time plot with Ctrl + wheel zooms the others to the same times.",
+            "Plot camera values relative": "Subtract the first value from each curve, so both cameras start at 0 and "
+                                           "are easier to compare. Only the plot changes.",
+        })
 
         # Run one preview pass immediately so the plots and sync-error
         # readout aren't blank the first time the inspector opens.

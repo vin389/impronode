@@ -1,0 +1,52 @@
+#source: 5faf9290750f
+Undistortion Inspector Settings 設定說明
+================================
+
+METHOD 方法
+------
+Method A：cv2.undistort()
+  一次呼叫即完成去畸變，每次都重新計算對應表。適合單張影像。
+
+Method B：getOptimalNewCameraMatrix + initUndistortRectifyMap + remap
+  先計算 map1/map2，之後相同相機參數的影格重複使用。強烈建議用於影像序列。只有在 cmat、dvec、new_cmat 或 new_img_size 改變時才會自動重新計算對應表。
+
+ALPHA（僅方法 B）
+-----
+控制結果中保留多少黑邊。
+  0.0 = 裁掉所有黑邊像素（裁切最多，沒有無效像素）
+  1.0 = 保留所有原始像素（輸出範圍最大，可看到黑色角落）
+  0.5 = 折衷
+
+NEW CAMERA MATRIX SOURCE 新相機矩陣的來源
+------------------------
+三選一：
+
+  "Calculate automatically"
+    以 cv2.getOptimalNewCameraMatrix()、上述 alpha 值與兩個便利選項計算：
+      - Equal focal lengths：設定 fx_new = fy_new = (fx+fy)/2
+      - Center principal point：設定 cx_new = W/2-.5、cy_new = H/2-.5
+    建議由此開始。
+
+  "Use inspector text box"
+    使用直接輸入在文字框的 3x3 矩陣，忽略已接線的 new_cmat pin。
+
+  "Use input pin (if connected)"
+    使用輸入 pin 收到的 new_cmat 陣列；沒有接線時改為自動計算。
+
+NEW IMAGE SIZE SOURCE 新影像大小的來源
+---------------------
+影像大小同樣以三選一的單選按鈕決定。
+
+  Scale factor（自動模式）：
+    new_size = round(original_size * scale)
+    Scale = 1.0 表示與輸入影像大小相同。
+
+  沒有接影像時，請在 "Original image size" 欄位手動設定原始影像大小，node 才能算出正確的輸出尺寸。
+
+UPDATE BUTTON 更新按鈕
+-------------
+以目前的 inspector 設定重新去畸變，並把結果送到所有輸出 pins。適合在上游資料沒變、只改了設定時使用。
+
+UNDISTORT POINTS 點位去畸變（P 參數）
+---------------------------------
+點位以 P = new_cmat 去畸變，因此輸出座標位於去畸變影像的像素空間。需要像素位置的追蹤應用應使用這種方式。

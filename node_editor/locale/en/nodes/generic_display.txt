@@ -1,0 +1,11 @@
+[what]
+Shows any object and computes up to six new values from it. The object is called x; each output has a Python expression such as x[0], x['key'], x.shape or np.mean(x, axis=0). An empty expression gives x itself on out 1 and nothing on the others.
+[design]
+Between two nodes one often needs a small change: one element of a list, one column, a mean, a different unit. A line of Python does this without a new node type. np and math are available. The expressions become active with Apply, once all of them are valid.
+An expression is a program: only use expressions and pickle files from people you trust.
+[in x]
+Any object: number, array, image, list, dict, text. Ignored while the source is 'From file'.
+[out result]
+Result of the first expression; x itself when it is empty.
+[out result_*]
+Result of this output's expression; nothing when it is empty.

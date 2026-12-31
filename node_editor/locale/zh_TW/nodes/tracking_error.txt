@@ -1,0 +1,19 @@
+[what]
+把追蹤點的可靠程度畫在照片上。真正的位置未知，因此對每個點、每張照片計算誤差的跡象：
+- neighbour deviation（鄰點偏差）= 位移 - 以 8 個相鄰點位移擬合的平面
+- time jitter（時間抖動）= ( p(k) - (p(k-1) + p(k+1)) / 2 ) * sqrt(2/3)
+- 比對品質的 1 - ZNCC，以及追丟照片的比例
+[design]
+應變場看起來平滑或有顆粒，原因很多；這個 node 在任何 3D 計算之前，先判斷追蹤是否為原因之一。真正的裂縫或挫屈也會與相鄰點不同，所以數值直接畫在照片上。錯誤的比對通常會同時出現在數個物理量中。
+[in tracks]
+Surface Mesh Tracker 的 track set；最好用 Camera Motion Correction 的 'tracks_out'。
+[in cam_params]
+相機參數；使用 'tracks_out' 時需要，才能把點畫在照片的正確位置。
+[in photo_t]
+每部相機每張照片的時間，(C, n)，來自 Common Timeline。
+[in names]
+'photo_t' 各列的相機名稱。
+[out image]
+最近一次繪製的圖。
+[out point_err]
+所選物理量在時間上的 RMS，(相機, 點)；按 Analyze 之後才有。

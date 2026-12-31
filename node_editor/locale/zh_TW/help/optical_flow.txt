@@ -1,0 +1,22 @@
+#source: 55a6a1a2a6a6
+Optical Flow Node
+
+用途：
+- 在需要時執行 cv2.calcOpticalFlowPyrLK。
+
+輸入 Pins：
+- prev_img [IMAGE]：前一影格（必接）。
+- next_img [IMAGE]：目前 / 下一影格（必接）。
+- prev_pts [ARRAY float32 Nx2]：要追蹤的點（必接）。
+- next_pts [ARRAY float32 Nx2，可不接]：初始猜測點。
+- win_size [ARRAY int32 長度 2，可不接]：LK 搜尋視窗，預設 [21, 21]。
+- max_level [SCALAR，可不接]：金字塔最高層，預設 3。
+- criteria [ARRAY 長度 3，可不接]：[type, maxCount, epsilon]，預設 [EPS|COUNT, 30, 0.01]。
+- flags [SCALAR，可不接]：cv2 calcOpticalFlowPyrLK 的 flags，預設 0。
+- min_eig_threshold [SCALAR，可不接]：預設 1e-4。
+- trig [TRIGGER，可不接]：為 false 時只暫存輸入而不計算；每收到一個為真的脈衝，「或」在已為真時每收到一個新的值（因此持續遞增的計數器也適用），就正好計算一次。脈衝到達時若必要輸入尚未齊全，脈衝會排隊等候，齊全後自動執行，不必重新觸發。
+
+輸出 Pins：
+- next_pts [ARRAY float32 Nx2]：追蹤到的點。
+- status [ARRAY uint8 N]：1 表示追蹤成功，0 表示失敗。
+- err [ARRAY float32 N]：OpenCV 給出的每點追蹤誤差。

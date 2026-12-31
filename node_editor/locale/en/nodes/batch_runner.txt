@@ -1,0 +1,23 @@
+[what]
+Counts through a range of whole numbers, one step after another, and lets the nodes after it work on every step:
+  start, start + step, start + 2 step, ... up to and including end.
+Without an 'end', the run has N steps, so end = start + (N - 1) * step. A negative step counts down. A range that contains nothing (for example start 5, end 1, step 1) runs nothing.
+Between two steps the node pauses for the chosen number of milliseconds.
+[design]
+This is the "for loop" of a graph: the index selects a photo, a row or a file name, and the trigger tells the nodes to process it. Besides the current index it also gives the previous and the first index, because image tracking compares each photo with one of those two. The loop returns to the program's event loop between steps, so the window stays usable and the run can be stopped.
+[in start]
+First index. When connected it replaces the value set on the node.
+[in end]
+Last index (included). When connected the run goes from start to end, and the number of steps N is ignored.
+[in step]
+Index change per step; negative counts down. When connected it replaces the value set on the node.
+[out current_index]
+The index of this step.
+[out prev_index]
+The index just before it, current_index - 1; for tracking from photo to photo.
+[out ref_index]
+The first index of the run; for comparing every photo with the first one.
+[out trigger]
+One event per step, sent after the indices are set.
+[out done]
+One event after the last step, for example to save a table or make a figure.

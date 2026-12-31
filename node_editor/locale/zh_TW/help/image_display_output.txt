@@ -1,0 +1,79 @@
+#source: f15432fd99cf
+Image Display
+=============
+顯示 'image' pin 收到的影像，可在影像上選點，並在需要時對顯示中的影格執行幾種 OpenCV 分析。
+
+ON THE CANVAS 畫布上
+  node 上只顯示簡短摘要：影像大小與型別、影格率、凍結時顯示 "frozen"，以及選取的點數。
+  雙擊 node 可開啟 inspector，影像就顯示在那裡。
+
+PINS
+  image  [輸入]：要顯示的影格（RGB 彩色或灰階；浮點影像會依其 min..max 縮放後顯示）。
+  points [輸入]：可不接，N x 2 / N x 3 / N x 4 陣列，畫在影像上：x, y [, 視窗大小] 或 [, 視窗寬, 高]，例如追蹤的點。樣式在 Display 分頁設定。
+  points [輸出]：「選取」的點，N x 2 float32 (x, y)，依清單順序。（取代舊的單點 'coords' 輸出；使用過它的專案會自動改接到 'points'。）
+
+QUICK START 快速上手（第一次使用？）
+  1. 把滑鼠移到影像上。右上角的 MAGNIFIER（放大鏡）會大幅放大游標處的影像；紅色十字正好是游標位置，旁邊顯示其數值（x、y、像素值）。
+  2. 需要精確的點？在放大鏡勾選 "Corners"（Alt+C），移到角點附近再按 S：離十字最近的偵測角點就會加入輸出點（不必點擊，也不受手抖影響）。
+  3. "Pick points" 模式（Alt+I）：點擊即加入點。"Pan" 模式（Alt+P）：拖曳移動影像。每個按鈕都有 Alt+鍵（有底線的字母）。
+
+IMAGE VIEW 影像檢視（inspector 左側）
+  滾輪或 + / -：以游標為中心縮放。左鍵拖曳：平移。
+  Fit / 1:1：符合視窗大小 / 1 個影像像素 = 1 個螢幕像素。
+  雙擊：符合視窗（Pan 模式）。右鍵：選單。
+  Freeze：保持顯示目前影格，新影格不顯示（上游繼續執行）。分析使用「顯示中」的影格，因此分析即時影像前請先凍結。
+  Grid：放大到足夠程度時顯示像素格線。
+  Interpolation：放大時使用（縮小時一律取平均）。
+  狀態列顯示游標的影像像素座標與像素值。座標遵循 OpenCV：(0, 0) 是左上角像素的「中心」。影像上的橘色虛線方框為放大鏡的範圍。
+
+MAGNIFIER 放大鏡（右上）：游標附近的放大影像
+  看到的內容
+    「探測點」附近的影像，放大 1X..64X（16X：每個影像像素為 16 x 16 個螢幕像素），使用與主影像相同的 Interp. 方法（NEAREST = 清楚的方塊，LINEAR / CUBIC / LANCZOS4 = 平滑；AREA 在此以 LINEAR 顯示）。細紅「十字」不會移動，它精確標示探測點；放大的像素在它下方滑動，速度為滑鼠的「放大倍率」倍，因此能看到次像素位置。
+  探測點
+    游標在影像上時，探測點 = 游標。滑鼠「離開」影像時，探測點停在原處（以橘色小十字標示），因此可以看著放大鏡使用按鍵，不必動滑鼠。方向鍵移動探測點 1 像素，Shift+方向鍵移動 0.1 像素（先點一下影像或放大鏡取得鍵盤焦點）。
+  縮放
+    按鈕 1X 2X 4X 8X 16X 32X 64X，或 Alt+0 ... Alt+6（Alt+0 = 1X，Alt+4 = 16X，Alt+6 = 64X），或在放大鏡上使用滾輪。
+  Detect 偵測（即時，放大範圍改變時重新執行）
+    Corners：cv2.cornerHarris + 局部最大值；"threshold" = 最強角點響應的比例（0.05 = 保留強度至少為最強者 5 % 的角點）；"sub-pixel" 以 cv2.cornerSubPix 精修。以「青色」圓圈標示。
+    ArUco：cv2.aruco 標記偵測，使用選定的字典（「必須」與印製的標記相符，例如 DICT_4X4_50）；"sub-pixel" 精修標記角點。在「整張」影格中搜尋（每格一次），因此標記只有一部分在放大鏡內也找得到。以「黃色」標示並顯示 id；角點 0 的方框較粗。每個標記提供 5 個可吸附的點：4 個角點與「中心」（黃色 X）= 兩條對角線的交點，即使有透視變形也是正方形的真正中心。
+    Features：cv2.goodFeaturesToTrack；"max" 為點數，"quality" 類似角點的門檻。找到的角點位在「像素格點」（整數）上；"sub-pixel" 以 cv2.cornerSubPix 精修。以「綠色」加號標示。
+    離十字最近的偵測點會以「粉紅色」圈出，並顯示其位置與距離；按 S 加入輸出點。
+    提示：找不到時請「縮小」（Alt+1 或 Alt+0）：倍率較低時顯示（與搜尋）的範圍較大。
+  拖曳放大鏡與分頁之間的分隔列可調整兩者的空間；內容放不下時各自會出現捲軸。
+
+POINTS TAB 點位分頁：兩個欄位（拖曳中間的分隔列可調整大小）
+  Input points（唯讀）
+    「輸入」pin 'points' 收到的點（所有欄）。可選取後用 Ctrl+C / Ctrl+A 或 "Copy all" 複製。每秒最多更新 4 次；選取文字期間（避免正在複製的內容被換掉）或 "Live" 關閉時暫停更新。
+    "-> Add to output" 會把它們的 x, y 附加到 Output 清單並送出。
+  Output points（可編輯）：「輸出」pin 'points' 送出的內容
+    標題顯示已送出的數量（"Sent: N points"）。在欄位中打字「不會」送出：欄位會變成黃色（"Edited - NOT sent yet"），直到按下 "Apply (send)"（或 Ctrl+Enter）；"Revert" 捨棄修改。
+    每行一個 "x, y"（也可用 "x y"、"(x, y)"、"[x, y]"；# = 註解）。
+  影像上的操作會立即送出：
+    "Pick" 模式：點擊加入一點；拖曳輸出點可移動它；拖曳其他地方仍是平移。
+    C 鍵：（任何模式）加入探測點（= 游標下方 / 放大鏡十字處），並把 "x, y" 複製到剪貼簿。
+    S 鍵：加入離放大鏡十字最近的偵測點（吸附；需勾選 Corners / ArUco / Features）。
+    Ctrl+Z：移除最後一點。右鍵：新增 / 移除 / 複製。
+    若 Output 欄位有尚未送出的修改，影像操作會先「套用」（送出）它們，再新增 / 移動 / 移除點，打好的內容不會遺失。只有在某一行不是有效的 "x, y" 時才會拒絕操作，並在影像上顯示訊息（請修正該行或按 Revert）。
+  儲存專案時會保存「已送出」的清單。
+
+ANALYSIS TAB 分析分頁：按 Apply 時對顯示中的影格執行「一次」
+  Good features：cv2.goodFeaturesToTrack（角點），可選次像素精修
+  Chessboard：cv2.findChessboardCorners（內角點：cols x rows），可選 cornerSubPix
+  ArUco markers：cv2.aruco 偵測器（字典必須與標記相符）。每個標記「五」個點：角點 0、1、2、3（從標記本身的左上角起順時針）與中心。中心 = 對角線交點（正方形的真正中心，有透視時亦然）或 4 個角點的平均。標記依 id 排序（或依偵測順序）。角點精修：subpix（建議）、contour、apriltag 或 none。
+  Hough lines：Canny 邊緣，再用 cv2.HoughLinesP（線段）或 cv2.HoughLines（以 rho, theta 表示的無限長直線）
+  Sobel：|d/dx|、|d/dy| 或梯度大小，以影像顯示
+  Canny：邊緣影像
+  結果會畫在影像上（Sobel / Canny 則在 "Show result image" 開啟時「取代」影像顯示），並列在結果欄位（可選取 / 複製）。"Add result points to picked list" 會把點的結果（或線段端點）複製到 Points 清單，由輸出 pin 送出。
+
+DISPLAY TAB 顯示分頁
+  狀態列的游標讀數與影格率；輸入 'points' 疊圖的標記、顏色與線寬。
+
+KEYBOARD SHORTCUTS 鍵盤快速鍵
+  Alt+鍵 在 inspector 中任何地方都有效（標籤中有底線的字母就是按鍵）。單獨的按鍵需在影像或放大鏡具有鍵盤焦點時使用（把滑鼠移到上面或點一下）。
+  檢視：Alt+T 符合視窗；Alt+O 1:1；Alt+E 凍結開關；Alt+G 格線開關；Alt+L 下一種內插方法；+ / - 放大 / 縮小；滾輪 以游標為中心縮放
+  模式：Alt+P Pan；Alt+I Pick points
+  放大鏡：Alt+0 .. Alt+6 縮放 1X .. 64X（也可在其上使用滾輪）；Alt+C Corners；Alt+A ArUco；Alt+F Features；方向鍵 移動探測點 1 px；Shift+方向鍵 0.1 px
+  點位：C 加入探測點（並複製）；S 加入最近的偵測點（吸附）；Ctrl+Z 移除最後一點；Ctrl+Enter 套用（送出）編輯過的 Output 欄位
+  分析：Ctrl+R 執行選定的分析
+  分頁：Ctrl+Tab / Ctrl+Shift+Tab 下一個 / 上一個分頁
+  說明：Ctrl+H

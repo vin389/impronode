@@ -23,6 +23,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinDef, PinSchema, PinType
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip
 
 
@@ -718,7 +719,7 @@ class BandpassFilterNode(BaseNode):
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", _HELP_TEXT)
+        insert_help(txt, _HELP_TEXT, self.NODE_TYPE)
         txt.configure(state="disabled")
         tk.Button(body, text="Close", font=("Arial", 9), command=popup.destroy
                   ).pack(anchor="e", pady=(8, 0))

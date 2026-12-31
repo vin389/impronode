@@ -1,0 +1,16 @@
+#source: 6c11c58c0b47
+Array Feedback Node
+
+用途：
+- 把某一輪疊代的 ARRAY 結果送到下一輪使用，而不會在流程圖中形成直接的迴圈。
+
+Pins：
+- init [ARRAY]：重設後第一輪使用的初始陣列。
+- current [ARRAY]：延遲一輪的回授輸入，通常接前一個 node 的輸出（例如 Optical Flow 的 next_pts）。
+- reset [TRIGGER]：上升緣會讓下一輪重新使用 init。
+- next [ARRAY]：這一輪要使用的陣列。
+
+注意事項：
+- current 輸入會延遲一輪。
+- 按 Reset 或送入 reset 脈衝，可強制下一輪重新使用 init。
+- init 改變時，node 會自動重設為新的 init 陣列。

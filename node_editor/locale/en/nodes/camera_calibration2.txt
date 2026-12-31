@@ -1,0 +1,39 @@
+[what]
+Calibrates all cameras of a measurement in one node: camera matrix, lens distortion and pose of each, in one common world frame.
+1. Each camera on its own, as in Camera Calibration: the reprojection errors of points, straight lines and chessboard corners are made as small as possible.
+2. Or all cameras together (Network): a bundle adjustment. Poses, free intrinsics and unknown point coordinates are solved in one least-squares problem from the points that several cameras share. Its size comes from known points or measured distances (scale bars), its position from a datum.
+3. Points can be found automatically: ArUco markers, checker targets, natural features, straight edges.
+[design]
+3D measurement needs all cameras in the same world frame, so names and X, Y, Z are shared, while image points and settings belong to each camera. Images alone fix only the shape of a scene, never its size or position; therefore scale bars and datum are asked for openly. Automatic matches between cameras can be wrong, so features and targets are suggestions until you accept them. The best practice: intrinsics from a chessboard, fixed; then the poses from shared points.
+[in images]
+One image per camera: a list, or one array with a leading camera axis. One image = camera 1.
+[in obj_pts]
+Object points X, Y, Z, (N, 3), shared by all cameras, or a list with one array per camera; NaN = unknown.
+[in img_pts]
+Image points per camera, for example (C, N, 2), pixels; NaN = not seen by that camera.
+[in cam_params_in]
+Cameras to start from, one camParams row per camera.
+[in files]
+Chessboard photos or videos: a list of paths for camera 1, or a list of such lists, one per camera.
+[out cam_params]
+One row per camera: image size, rvec, tvec, camera matrix, distortion, (C, 17 + n). A row of NaN = no result. This is what the 3D nodes need.
+[out rms]
+RMS error of each camera, (C,), pixels.
+[out rms_types]
+RMS by kind for each camera, (C, 4): known points, '?' points, lines, chessboard.
+[out obj_pts]
+Object points used, a list with one (N, 3) array per camera, '?' solved.
+[out img_pts]
+Their measured image points, one (N, 2) array per camera.
+[out proj_pts]
+Where the result projects them, one (N, 2) array per camera.
+[out pt_err]
+Their errors in pixels, one (N,) array per camera.
+[out rvecs, tvecs]
+Poses of the checked chessboard images, one (n, 3) array per camera.
+[out cb_err]
+RMS error of each chessboard image, one array per camera, pixels.
+[out cb_obj_pts]
+Object points of the board corners, one array per camera.
+[out cb_img_pts]
+Image points of the board corners, one array per camera.

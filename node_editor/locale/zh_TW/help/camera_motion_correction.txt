@@ -1,0 +1,32 @@
+#source: 1a5067a23e50
+Camera Motion Correction
+========================
+長時間試驗中，相機可能極輕微地轉動（相機架潛變、溫度），鏡頭焦距也可能略為改變（focus breathing）。轉動 0.01 度會使影像移動約 0.5 px，與量測解析度相當。這個 node 由「固定」點（試驗中不移動的物體，例如反力結構的螺栓孔）量測該移動，並修正追蹤的點。
+
+INPUT PINS 輸入
+  tracks：Surface Mesh Tracker 的 track set（每部相機追蹤的照片與點）
+  cam_params：(C, 17 + n) 校正參數，每部相機一列（使用內參與畸變：模型以去畸變的點計算）
+OUTPUT PINS 輸出
+  tracks_out：每個點都修正到參考照片當時的相機會看到的位置（因此固定的校正參數適用於每張照片）；'corrected' = True
+  motion：依相機的清單，(S, 5)：rx ry rz（rad）、scale - 1、擬合 RMS px
+
+FIXED POINTS 固定點（每部相機，在其參考照片上）
+  模式（在影像中按左鍵）：
+    pick point      加入一點；40 px 內有深色圓孔時吸附到孔中心，否則停在點擊處
+    include region  多邊形角點；右鍵或雙擊封閉。之後 'Auto points' 會在其中找孔洞與有紋理的區塊
+    exclude region  內部永不使用的多邊形（纜線、人員、隨載重移動的部分）
+    toggle use      點擊點：使用 / 不使用
+    delete point    點擊點：移除
+  滾輪 = 縮放，中鍵拖曳或 Shift + 拖曳 = 平移，'f' = 符合視窗。
+  請選擇真正不動的物體：「不要」選底梁、壓板、前方地面或其上的儀器（它們會隨載重移動）。
+
+TRACK / FIT 追蹤與擬合
+  'Track fixed points' 在 track set 的相同照片中追蹤每部相機的固定點（背景工作，存到固定點檔案）。之後對每張照片擬合模型（穩健：殘差超過 max(min residual, 3 x MAD) 的點不用於該照片）：
+    none   不修正
+    dR     相機繞其中心的旋轉（3 個參數）
+    dR+s   旋轉 + 焦距比例（4 個參數）<- 預設
+  不求平移：固定點在同一深度時，平移與旋轉無法區分。小的平移會在固定點的深度被吸收，在表面上留下約 f t (1/Z_surface - 1/Z_fixed) 的誤差。
+  擬合後的標記：'moves with load'（殘差隨量測的運動變化）、'inconsistent'（殘差遠大於其他點）、'lost'（很少追蹤成功）。'Drop flagged' 停止使用這些點。
+
+PLOT 圖
+  每張照片的擬合 RMS（所選模型與 'none' = 固定點的原始移動）、旋轉（毫度）與比例（ppm）。

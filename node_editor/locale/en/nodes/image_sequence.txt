@@ -1,0 +1,29 @@
+[what]
+Sends photos of a series, two at a time, from a list of image files or from a video. The two positions can be chosen by formulas of a running index i, for example (1, i): the reference photo and the current one, or (i-1, i): the previous and the current one.
+A selector such as 1:30, 61:90 limits the work to part of the series. The node can play the series by itself, wait for a trigger before every step, or send the positions given at its index pins.
+[design]
+Displacement measurement always compares two photos, therefore the node sends pairs and not single photos. Positions count from 1, as people count photos. For videos every frame is checked against a fingerprint, because jumping in a video file does not always land on the wanted frame, and a measurement must not use the wrong photo without notice. With 'Wait for files' the series can be processed while the camera is still taking it.
+[in frame_index_1]
+Position (from 1) of the photo to send as frame 1. When connected, it is used instead of the batch settings.
+[in frame_index_2]
+Position (from 1) of the photo to send as frame 2.
+[in current_trigger]
+Send the current pair again, for example after a setting further on was changed.
+[in trigger]
+Go on by one step per event. Connect the 'done' output of the last slow node here, and no photo is skipped.
+[out image_1]
+First photo of the pair (RGB), usually the reference.
+[out image_2]
+Second photo of the pair (RGB), usually the current one.
+[out frame_index_1]
+Position of the first photo.
+[out frame_index_2]
+Position of the second photo.
+[out files]
+Full paths of the selected image files, for nodes that read the photos themselves (for example Mesh Template Track). Empty for a video.
+[out frame_count]
+Number of selected photos or video frames.
+[out trigger]
+One event for every step.
+[out batch_start]
+One event at the first step of a run, for example to clear the tables of the previous run.

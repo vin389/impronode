@@ -1,0 +1,18 @@
+[what]
+Puts the photos of several cameras side by side and joins the same physical point in them by a line. Points belong together when they are the same row of an array (C, N, 2), or, for lists, when they have the same X, Y, Z. Where many lines run together, only one of them is drawn: two lines are close when both of their ends are close.
+[design]
+If point 57 in camera 1 is not point 57 in camera 2, no later calculation can repair it, and the numbers alone do not show it. The eye finds such a mistake immediately, because its line crosses the others. With hundreds of points all lines together would be a solid patch, so parallel ones are thinned, but never a line that behaves differently from its neighbours. A line can also be coloured by its reprojection error.
+[in img_pts]
+Image points, (C, N, 2), or a list with one array per camera.
+[in obj_pts]
+World points, one array per camera; needed when 'img_pts' is a list.
+[in pt_err]
+Reprojection errors, for the colouring 'by error'.
+[in files]
+One photo file per camera.
+[in tracks]
+Track set; its reference photos and mesh points are used if nothing else is connected.
+[out image]
+The picture last drawn.
+[out common]
+The matched points, (C, M, 2); row k is the same point in every camera, NaN = not seen.

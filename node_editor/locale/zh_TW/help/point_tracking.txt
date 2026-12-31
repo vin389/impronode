@@ -1,0 +1,78 @@
+#source: cddd0de3644b
+Point Tracking Node
+===================
+
+PURPOSE 用途
+-------
+功能完整獨立的批次追蹤 node。沒有輸入 pins，所有設定都在 inspector。
+
+node 從磁碟讀取影像序列，在所有影格中追蹤一組 2D 點，每一格送出一列結果。每列為攤平的 1 維陣列，可直接接到 ArrayAccumulatorNode。
+
+OUTPUT PINS 輸出
+-----------
+row_data    ARRAY（1 維，float64）
+    每個追蹤的影格一列，內容為：
+      [tracked_pts (N*2), status (N), error (N),
+       prev_index_out (1), frame_index_out (1)]
+    總長度 = N*2 + N + N + 1 + 1 = 4*N + 2。
+    追丟的點（status=0）其 tracked_pts 為 NaN。
+
+row_done    TRIGGER
+    每送出一格的結果後觸發。需要讓下游處理與追蹤迴圈同步時，接到 BatchRunnerNode.advance。
+
+all_done    TRIGGER
+    整個序列處理完，或使用者按 Stop 時觸發一次。
+
+INSPECTOR PANELS 設定面板
+----------------
+Image sequence
+    在文字框中每行輸入一個絕對檔案路徑，或按 Browse 以對話框選取檔案。相對路徑以專案資料夾為準。
+
+Initial tracking points
+    輸入 N 個點，每行一個，格式為 "x y" 或 "x,y"。這是影像 1（從 1 起算）中的像素座標。
+    用於 matchTemplate 或 ECC（未來功能）時，加上 w h 欄指定每點的範本大小："x y w h"。
+
+Tracking method
+    Optical flow (cv2.calcOpticalFlowPyrLK)  [預設]
+      winSize      視窗半寬（px），預設 15
+      maxLevel     金字塔層數，預設 3
+      maxIter      最大疊代次數，預設 30
+      epsilon      收斂門檻，預設 0.01
+      flags        cv2 LK flags 整數，預設 0
+      minEigThresh minEigThreshold，預設 1e-4
+
+    Template match (cv2.matchTemplate)  [未來功能]
+    ECC (cv2.findTransformECC)          [未來功能]
+
+Update template period
+    決定每一格使用哪一格作為參考（prevImg / 範本）。
+
+    period = 0  ->  一律使用第 1 格（累積 / 固定參考）
+    period = 1  ->  使用緊鄰的前一格
+    period = k  ->  使用 1, 1+k, 1+2k, 1+3k, ... 中最近的一格
+
+    公式：
+      if period == 0:
+          prev_index = 1
+      else:
+          prev_index = 1 + ((index - 2) // period) * period
+
+    node 會自動暫存參考影像與其追蹤點。參考影格改變時，由累積的追蹤歷史更新暫存。
+
+SubPixel refinement (cv2.cornerSubPix)
+    在開始追蹤前套用到 initPts。視窗大小與停止條件可以設定。
+
+Lost point handling 追丟的點
+    LK status = 0 的點標記為追丟，其 tracked_pts 設為 NaN，之後所有影格都維持 NaN。
+
+Progress and control 進度與控制
+    進度列顯示已完成 / 總影格數。
+    紀錄面板顯示每一格的狀態訊息。
+    [Start]  從第 1 格開始追蹤。
+    [Pause]  完成目前這一格後暫停。
+    [Resume] 從暫停的影格繼續。
+    [Stop]   中止；已送出的部分結果會保留。
+
+KEYBOARD SHORTCUT 鍵盤快速鍵
+-----------------
+Ctrl-H / Ctrl-h：顯示這個說明視窗。

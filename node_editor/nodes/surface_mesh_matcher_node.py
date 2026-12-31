@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 import cv2
 import numpy as np
@@ -26,6 +26,7 @@ from node_editor.chessboard_detect import _read_gray
 from node_editor.execution import ExecutionMode
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory
+from node_editor.node_help import show_node_help
 from node_editor.tooltip import add_tooltip
 
 HELP_TEXT = """\
@@ -358,8 +359,7 @@ class SurfaceMeshMatcherNode(BaseNode):
         bar.grid(row=row, column=0, columnspan=2, sticky="w", pady=4)
         row += 1
         tk.Button(bar, text="Run", command=self._on_run).pack(side="left")
-        tk.Button(bar, text="Help", command=lambda: messagebox.showinfo("Surface Mesh Matcher", HELP_TEXT,
-                                                                         parent=parent)).pack(side="left", padx=4)
+        tk.Button(bar, text="Help", command=lambda: show_node_help(parent, self)).pack(side="left", padx=4)
         tk.Label(left, textvariable=self._info_var, font=("Arial", 8), justify="left", anchor="w",
                  wraplength=330, fg="#334466").grid(row=row, column=0, columnspan=2, sticky="we")
         left.columnconfigure(1, weight=1)

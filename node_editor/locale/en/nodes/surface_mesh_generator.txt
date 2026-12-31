@@ -1,0 +1,25 @@
+[what]
+Fits a plane or a cylinder to a few measured 3D points and makes a dense regular mesh exactly on it.
+- Plane:  P(a1, a2) = xo + a1 vx + a2 vy ; the normal is the direction of least scatter of the points (SVD, total least squares).
+- Cylinder:  P(a1, a2) = xo + R cos(a1) vx + R sin(a1) vy + a2 vz ; axis and radius are found so that all points are at distance R from the axis.
+Chosen points fix the origin and the direction of the axes. The distance of every given point to the surface is reported.
+[design]
+On a specimen only a few points are surveyed, but tracking and strain analysis need hundreds in a regular order. Lengths a1, a2 along the surface are meaningful to the engineer (distance from the corner, height, angle). The point errors tell whether the assumed shape is right; with the least number of points they are always zero and say nothing.
+[in points]
+Measured points on the surface, (n, 3): at least 3 for a plane, 5 for a cylinder; more and well spread is better.
+[out mesh_points]
+The mesh, (M, N, 3), world coordinates; M values of a1, N values of a2.
+[out a1_array]
+The a1 values, (M,): length for a plane, RADIANS for a cylinder.
+[out a2_array]
+The a2 values, (N,), length.
+[out proj_errors]
+Distance of each given point to the fitted surface, (n,).
+[out rms_error]
+Root mean square of these distances.
+[out surface_origin]
+World position of (a1, a2) = (0, 0) for a plane; for a cylinder the point of the axis at height 0, (3,).
+[out surface_axes]
+The axes vx, vy, vz as columns, (3, 3).
+[out radius]
+Radius of the cylinder; 0 for a plane.

@@ -1,0 +1,19 @@
+[what]
+Holds one 2-D table under a name that is known in the whole project. Nodes read it or write to it by that name, a row at a time or as a whole.
+- Writing by position: the data are laid out along the row from column 1.
+- Writing by column name ('columns' connected): each value goes to the column with its name; missing columns are added, and cells nobody wrote stay NaN.
+Without a row number the data are appended as a new row.
+[design]
+Links carry data from one node to the next; results that are collected from several branches of a graph need one common place instead. Row numbers and column names make the writing independent of the order in which the branches finish. The write log shows who wrote what.
+[in data]
+The values to write into one row.
+[in row]
+1-based number of the row to write. Not connected: append a new row.
+[in columns]
+Column names, separated by commas, in the order of the values in 'data', for example "step, xi, xi_err".
+[in writer]
+A name for the write log, to see which branch wrote a row.
+[out array]
+The whole table.
+[out count]
+The number of rows.

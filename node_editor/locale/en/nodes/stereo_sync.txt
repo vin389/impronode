@@ -1,0 +1,31 @@
+[what]
+Synchronises the tracks of the same points in two fixed cameras by geometry: if the time shift is right, the two viewing rays of a point meet in space. For every point p the shift s_p is found that makes the reprojection error smallest:
+  track 2 at time t + s_p (interpolated) -> triangulate with track 1 -> project into both photos -> compare
+[design]
+No common event or clock signal is needed; the movement itself is the clock. Each point has its own shift, so a few badly tracked points cannot spoil the others, and the scatter of the shifts shows how reliable the result is. Both cameras must stand still, and points that hardly move carry no information about time. Only Apply changes the output.
+[in cam_params]
+The two cameras, one row each; the separate pins win over it.
+[in cmat1, cmat2]
+3 x 3 camera matrix of this camera.
+[in dvec1, dvec2]
+Distortion coefficients of this camera.
+[in rvec1, rvec2]
+Rotation vector of this camera, world to camera.
+[in tvec1, tvec2]
+Translation of this camera, world to camera.
+[in img_pts1]
+Tracks in camera 1, (points, 2, photos), pixels of the original photos; NaN = lost.
+[in t1]
+Times of the photos of camera 1.
+[in img_pts2]
+Tracks in camera 2, (points, 2, photos). Point p must be the same physical point as in camera 1.
+[in t2]
+Times of the photos of camera 2, on its own clock.
+[out t2_sync]
+Corrected times of camera 2, (points, photos): one row per point, t2 + its shift.
+[out t_shift]
+The shift of each point, (points,).
+[out points3d]
+Triangulated positions at the times of camera 1, (points, 3, photos).
+[out reproj_error]
+Reprojection error, mean of both cameras, (points, photos), pixels.

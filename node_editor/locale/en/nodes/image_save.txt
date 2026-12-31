@@ -1,0 +1,19 @@
+[what]
+Writes the images it receives to numbered files. The file name comes from a pattern: STEP%04d.jpg with index 12 gives STEP0012.jpg. A pattern without % always writes the same file.
+The number is the 'index' input, or an own counter: start, start + step, ...
+[design]
+For exporting a processed sequence (undistorted, stabilised, annotated) to a folder. Taking the index from the source keeps file numbers and photo numbers equal, even if photos are skipped. The counter goes on only after a successful save, so a failed image is not lost silently. Use .png for images that will be measured; .jpg loses detail.
+[in image]
+The image to save (RGB or grey, 8 bits).
+[in index]
+The file number. Not connected: the node's own counter is used.
+[in trig]
+In 'Triggered' mode: save once per new event. Not used in 'Continuous' mode.
+[in reset]
+A new event sets the counter back to 'Start index'.
+[out saved_path]
+Full path of the file written last.
+[out index_out]
+The number used for the last save.
+[out save_done]
+One event after each save (also when an existing file was kept), to go on with the next step.

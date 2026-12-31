@@ -38,6 +38,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.job_progress import run_job
 from node_editor.mesh_tracking_engine import parse_frames
 from node_editor.project_context import get_project_directory, get_project_file_path
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip
 from node_editor.tracking_ui import Form, ZoomView, pin_table
 
@@ -316,7 +317,7 @@ class ViewNode(BaseNode):
         t.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         t.pack(fill="both", expand=True)
-        t.insert("1.0", self.HELP_TEXT)
+        insert_help(t, self.HELP_TEXT, self.NODE_TYPE)
         t.configure(state="disabled")
 
 

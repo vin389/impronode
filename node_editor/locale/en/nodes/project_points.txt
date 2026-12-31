@@ -1,0 +1,24 @@
+[what]
+Computes where 3D points appear in the photo of a calibrated camera:
+  Xc = R(rvec) X + t ;   x = Xc / Zc, y = Yc / Zc ;   distort (x, y) with dvec ;
+  u = fx x_d + cx ,  v = fy y_d + cy
+[design]
+The forward direction of the camera model (cv2.projectPoints). Comparing the projected with the measured image points shows how good a calibration or a triangulation is; it also gives start positions for tracking known points. A connected rvec, tvec, cmat or dvec wins over the one in cam_params, so that for example a moving pose can be combined with fixed intrinsics.
+[in obj_pts]
+3D points (N, 3) in world coordinates.
+[in cam_params]
+All parameters of the camera in one vector.
+[in rvec]
+Rotation vector, world to camera (radians).
+[in tvec]
+Translation, world to camera, in the unit of the 3D points.
+[in cmat]
+3 x 3 camera matrix.
+[in dvec]
+Distortion coefficients (4, 5, 8, 12 or 14).
+[in aspect_ratio]
+Affects only the derivatives with respect to fx and fy in 'jacobian'; 0 = both independent.
+[out img_pts]
+Image points (N, 2), pixels.
+[out jacobian]
+Derivatives of all image coordinates with respect to rotation, translation, focal lengths, principal point and distortion; for uncertainty estimates.

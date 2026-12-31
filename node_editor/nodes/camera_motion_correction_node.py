@@ -26,6 +26,7 @@ from node_editor.execution import ExecutionMode
 from node_editor.job_progress import run_job
 from node_editor.pin_types import PinDef, PinSchema, PinType
 from node_editor.project_context import get_project_directory, get_project_file_path
+from node_editor.node_help import show_node_help
 from node_editor.tooltip import add_tooltip
 from node_editor.tracking_ui import Form, ZoomView, pin_table
 
@@ -468,7 +469,7 @@ class CameraMotionCorrectionNode(BaseNode):
                     "job), then fit the model. Needed again after points are added, moved or removed."),
                    ("Fit / apply", self._recompute, "Fit the model again and send the corrected tracks on "
                                                      "(after changing the model, 'use' or min residual)."),
-                   ("Help", lambda: messagebox.showinfo("Camera Motion Correction", HELP_TEXT, parent=parent),
+                   ("Help", lambda: show_node_help(parent, self),
                     "How the node works.")])
         f.info(self._info_var, "Per camera: median fit RMS of the chosen model (raw = fixed-point motion without "
                                "correction), median focal scale, largest rotation and the number of flagged points.")

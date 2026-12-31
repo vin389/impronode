@@ -1,0 +1,20 @@
+[what]
+Collects arrays into one growing table. Each array is flattened and becomes one row:
+- no 'row' given: append after the last row;
+- 'row' inside the table: overwrite that row;
+- 'row' beyond the end: extend the table, leaving the rows in between as NaN.
+All rows have as many columns as the first one. The table can be written to a CSV file every N rows.
+[design]
+In a batch run every step gives one small result, and this node keeps them all. Writing by row number makes a step repeatable: computing step 57 again corrects row 57 instead of adding a second one. Regular CSV writing protects a long run against a crash.
+[in data]
+The result of this step; any shape, flattened to one row.
+[in row]
+1-based row number to write. Not connected: append.
+[in reset]
+A new event clears the table.
+[out table]
+The table so far, shape (rows, columns).
+[out count]
+Number of rows, including empty (NaN) ones.
+[out row_done]
+One event after each successful write, to go on with the next step or start work on the finished row.

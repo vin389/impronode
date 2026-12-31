@@ -1,0 +1,11 @@
+[what]
+Adds two numbers:  result = A + B.
+Both inputs must be known. When only one of them has arrived, the node keeps its previous result and does not start the nodes after it.
+[design]
+The smallest arithmetic node: for an offset, for adding two counters, or for testing links. For array operations use Array Algebra, and for free Python expressions use Generic Display.
+[in in1]
+First number, A.
+[in in2]
+Second number, B.
+[out result]
+The sum A + B.

@@ -1,0 +1,24 @@
+[what]
+Gives each photo of one camera its time on a clock that is visible in the picture, without reading the clock. A small region (ROI) changes once per period P, such as the minute digit every 60 s. If it changed between photo k-1 and photo k, then
+  t(k-1) < m P <= t(k)   for some whole number m.
+All photos lie on a line t = t0 + T i. The pair (phase, T) that explains the most changes is searched; the lines that pass through all these windows form a small polygon, whose centre gives the times and whose corners give their limits.
+[design]
+Reading digits fails when a clock is small, reflecting or half hidden; noticing THAT something changed is easy. Each change alone is only good to 2 s, but dozens of them fix the times to about 0.1 to 0.3 s. Missed changes cost nothing and false ones are ignored. Changes tell the position within a minute, not which minute; one anchor (a clock reading typed by you) or a rough time 't_ref' decides that.
+[in files]
+The photos of one camera, in order. Without it the folder in the inspector is used.
+[in slot]
+Number of the shot of each photo, from Photo Timestamp Refine; needed if shots were missed.
+[in seg_id]
+Number of the shooting segment, from Photo Timestamp Refine; needed if the camera was restarted.
+[in t_ref]
+Rough time of each photo in seconds, right within half a period; decides which minute it is.
+[out t]
+Time of each photo, (N,), seconds of the clock's day once the minute is decided.
+[out t_lo]
+Lower limit of each time, (N,).
+[out t_hi]
+Upper limit of each time, (N,).
+[out signal]
+How much the region changed before each photo, (N,).
+[out changes]
+Numbers of the photos with a change that fits the model, (K,).

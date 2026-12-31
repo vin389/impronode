@@ -12,6 +12,7 @@ from node_editor import cam_params as cp
 from node_editor.base_node import BaseNode
 from node_editor.pin_types import PinSchema, PinDef, PinType
 from node_editor.execution import ExecutionMode
+from node_editor.i18n import insert_help
 from node_editor.tooltip import add_tooltip, add_tooltips_by_text
 
 
@@ -310,7 +311,7 @@ class UndistortNode(BaseNode):
         self._inspector_win.update_idletasks()
         req_w = max(640, self._inspector_win.winfo_reqwidth())
         req_h = max(480, self._inspector_win.winfo_reqheight())
-        self._inspector_win.geometry(f"{req_w * 3 / 2}x{req_h * 3}")
+        self._inspector_win.geometry(f"{req_w * 3 // 2}x{req_h * 3}")
         self._inspector_win.update_idletasks()
 
     # ── build_body ────────────────────────────────────────────────
@@ -737,12 +738,12 @@ class UndistortNode(BaseNode):
     def _show_inspector_help(self) -> None:
         self._show_help_popup(
             "Undistortion Inspector Help",
-            _HELP_INSPECTOR)
+            _HELP_INSPECTOR, "undistort_inspector")
 
     def _show_node_help(self) -> None:
         self._show_help_popup(
             "Undistortion Node Help",
-            _HELP_NODE)
+            _HELP_NODE, self.NODE_TYPE)
 
     def get_help_text(self) -> str:
         """Called by NodeEditorApp when Ctrl-H is pressed
@@ -751,7 +752,8 @@ class UndistortNode(BaseNode):
 
     def _show_help_popup(self,
                           title: str,
-                          text: str) -> None:
+                          text: str,
+                          name: str) -> None:
         if (self._help_popup is not None
                 and self._help_popup.winfo_exists()):
             self._help_popup.lift()
@@ -788,7 +790,8 @@ class UndistortNode(BaseNode):
             yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", text)
+        insert_help(txt, text, name)
+        txt.tag_configure("heading", foreground="#9ec5ff")      # dark background
         txt.configure(state="disabled")
 
         tk.Button(

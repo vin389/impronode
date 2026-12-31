@@ -1,0 +1,12 @@
+#source: 20fdf9c78d86
+Generic Display
+
+顯示任何物件，並用 Python 運算式從它計算最多 6 個輸出。物件稱為 x（可以使用 np 與 math）。
+
+資料來源：
+  From input pin   x = 輸入 pin 收到的物件。
+  From file        x = 用 'Load ...' 載入的物件，此時忽略輸入 pin。支援的檔案：.pkl / .pickle（pickle，只開啟可信任的檔案）、.npy（陣列）、.npz（陣列的字典）、.csv / .txt（陣列；若第一行為欄名，則為各欄的字典）。
+  按 'Load ...' 會選取 'From file'；尚未載入檔案時，若輸入 pin 收到陣列，會選取 'From input pin'。專案會記錄檔案路徑（相對於專案檔），下次開啟時重新載入。
+
+輸出 out 1 ... out 6：
+  每個輸出各有自己的運算式，例如 x[0]、x['key']、np.mean(x)、x.shape。留空時：out 1 = x 本身，out 2 ... out 6 = None（沒有輸出）。沒有用到 x 的運算式（例如 np.linspace(0, 1, 5)）不需要任何輸入也能計算。每一列會顯示結果的型別與形狀，或錯誤訊息；按 'out k' 可在下方預覽該輸出。Apply 讓輸入的運算式成為輸出（全部正確時才會啟用）。

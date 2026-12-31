@@ -1,0 +1,26 @@
+[what]
+Finds where every camera stands and in which direction it looks, from points whose world position is known (surveyed) and whose pixels were picked in the photo. For each camera, on its own, the rotation R and translation t are found that make the reprojection error smallest:
+  minimise  sum over the points of  | picked pixel - project( K, distortion, R Xw + t ) |^2
+First a direct solution without a start value (SQPNP), then Levenberg-Marquardt refinement. K and the distortion are taken from 'cam_params' and stay as they are.
+[design]
+Intrinsics are best measured with a chessboard close to the camera; the position on site with a few surveyed points. This node does the second step for all cameras in one table, so all of them are in the same world system, which triangulation needs. A wrong surveyed coordinate is wrong in every camera; therefore a point is judged by all cameras together, and the triangulated minus the surveyed position tells which number in the table is wrong. The table file is the only place where points are changed.
+[in cam_params]
+Intrinsics, one row per calibrated camera. Poses in it are ignored.
+[in obj_pts]
+World points, (N, 3), instead of the table.
+[in img_pts]
+Their pixels, (C, N, 2); NaN = not seen. Row k belongs to line k of 'Cameras'.
+[out cam_params]
+Intrinsics and the solved pose, one row per line of 'Cameras'.
+[out obj_pts]
+The world points used, (N, 3).
+[out img_pts]
+The picked pixels, (C, N, 2).
+[out proj_pts]
+Where the solved cameras project the world points, (C, N, 2).
+[out pt_err]
+Distance between picked and projected pixel, (C, N).
+[out rms]
+Root mean square of this distance over the used points, one value per camera, pixels.
+[out names]
+Names of the points, one per line.

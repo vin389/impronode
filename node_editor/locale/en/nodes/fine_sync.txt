@@ -1,0 +1,23 @@
+[what]
+Improves the photo times of all cameras together until the viewing rays meet best. A camera whose clock is wrong by d sees a moving point displaced by velocity * d. The part of this shift that no 3D position can explain appears as reprojection error:
+  error = A * velocity * d     (linear in d)
+So the corrections d follow from weighted least squares over many points and times, repeated a few times. Constant and position-dependent errors of each point, which come from the calibration, are removed first.
+Models: one offset per camera; offset and rate of the clock; an extra number per recording segment for cameras whose photo times carry only whole seconds.
+[design]
+Times from clocks, EXIF or a motion signal are right to 0.1 to 0.5 s; for a point moving at 5 px/s this is already 2 px, much more than the tracking error. The test itself contains the exact information, in the motion. Because one global model per camera uses the whole record, noise averages out. Motion along the line between two cameras gives no information; the +- values and the depth check show how far to trust the result. Until Run is pressed, the times pass through unchanged.
+[in tracks]
+Track set, from Camera Motion Correction or Surface Mesh Tracker.
+[in cam_params]
+The cameras with poses, one row each, in the order of the track set.
+[in t]
+Photo times per camera in seconds, (C_t, n), from Common Timeline.
+[in names]
+Camera names of the rows of 't'; used to match them with the track set.
+[in t_sigma]
+Accuracy of every photo time in seconds, (n,) or (C_t, n), from Photo Timestamp Refine. Then only the uncertain segments get their own correction.
+[out t]
+Corrected times, (C_t, n). The reference camera and cameras without tracks are unchanged.
+[out names]
+Camera names, passed on.
+[out correction]
+What was added to the times, (C_t, n), seconds.

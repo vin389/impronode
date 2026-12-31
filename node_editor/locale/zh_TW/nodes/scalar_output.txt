@@ -1,0 +1,6 @@
+[what]
+把收到的數字直接顯示在 node 上。不改變資料，也沒有輸出。
+[design]
+用來快速查看流程中間的一個數值（計數、誤差、影格編號等）。看陣列請用 Array Viewer，看其他物件請用 Generic Display。
+[in value]
+要顯示的數字。

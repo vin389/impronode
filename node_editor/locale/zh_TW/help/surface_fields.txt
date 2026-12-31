@@ -1,0 +1,49 @@
+#source: 8426a59a7ac7
+Surface Fields（位移與應變）
+========================================
+計算最多 3 個追蹤網格的 3D 位移與表面應變，並以色彩（類似 pcolor）與箭頭（類似 quiver）繪製。
+
+TWO WAYS TO USE IT 兩種使用方式
+  Compute  連接 camParams、img_pts_1..3 與 grid_shape_1..3（來自 Time Resample），按 'Compute fields'。在背景執行，每個網格存成一個檔案（<project>__<node>__fields_1.npz ...），開啟專案時會重新載入。
+  Load     指定既有的結果檔（每個網格一個）。須包含 X0 (R, K, 3) 與 disp (S, R, K, 3)；t、n_cam、resid_px 與應變（euu, evv, guv 或 exx, ezz, gxz）存在時會使用。
+
+DISPLACEMENT 位移
+  任意 2 部以上相機看得到的每個點。先扣除每部相機在初始狀態的殘差，因此某部相機加入或消失時點不會跳動。有 3 部以上相機時，偏差超過 'gate' px 的相機不使用。初始狀態：有接線時為 img_pts_0_1..3（Surface Mesh Matcher 的 imgPts），否則為所有相機都看得到表面的第一個時刻。
+  X, Y, Z = 校正的座標軸。u = 沿網格的列，v = 沿網格的欄，n = u x v，朝向表面外側。
+
+STRAIN 應變
+  以每個節點周圍節點的位移擬合平面（標距 = 2 x 'half window' x 網格間距），再求 Green-Lagrange 應變：剛體旋轉不會產生應變。邊緣的節點沒有數值。
+    euu, evv   沿 u、v 的正向應變
+    guv        工程剪應變
+    e1, e2     主應變；gmax = e1 - e2
+    eeq        von Mises 等效應變；厚度方向的應變為 -nu / (1 - nu) (euu + evv)
+  視窗內若有挫屈、螺栓或裂縫，會產生局部的假應變。
+
+FILTERS 濾波（降低顆粒雜訊）
+  濾波會改變圖、統計、表格、影片與圖檔。結果檔與輸出 pins 保留未濾波的場；'Save filtered ...' 會寫出濾波後的副本，可用第二個 Surface Fields node 載入。
+  濾波的對象為位移向量與 euu、evv、guv。主應變、最大剪應變與等效應變由濾波後的 euu、evv、guv 計算：雜訊會使它們偏大，事後再平滑無法消除這個偏差。'cameras used' 與誤差永不濾波。
+  沒有數值的節點維持沒有數值，各網格分開濾波。
+    outliers only     單獨錯誤的節點以 8 個相鄰點的中位數取代，其他完全保持量測值
+    median            視窗的中位數；適合作為首選
+    mean, gaussian    平均；gaussian 對近的節點權重較大
+    local fit         以平面（半視窗 1）或曲面（2 以上）擬合視窗；最能保留梯度與峰值
+    adaptive          視窗內變化不大於雜訊時取平均，變化較大時保留量測值；搭配 'noise from first times' 效果最好
+    bilateral         平均數值相近的相鄰點；保持降伏帶的邊界清晰
+    non-local means   平均 3 x 半視窗範圍內外觀相似的位置；降噪強、保留帶狀分布；最慢
+    total variation   平坦區域加上清晰邊界；可能看起來像階梯。不使用半視窗
+  除了 'none'，每種濾波都會先取代離群值（'outlier limit'）。
+  雜訊：預設由每個場自己估計。使用 'noise from first times' 時則取自幾乎未受力的試體；此時 adaptive、bilateral 與 total variation 不會改動明顯大於雜訊的部分。
+  時間濾波：同一節點在前後時刻的值，前後數目一定相同（沒有延遲），不跨越暫停。最先套用。
+  'displacement' 濾波：對位移濾波，再以 'half window nodes' 重新計算應變。單獨錯誤的節點影響周圍應變時很有用。
+  'Compare filters' 把目前的場以每種濾波並排繪出，並列出剩餘的顆粒雜訊（相對於局部中位數的穩健離散程度）。
+  濾波也會降低真正的窄峰值。報告中請說明使用哪一種，峰值請取自未濾波的場或使用小視窗。
+
+HELD LOAD 停載
+  載重保持不變時，許多照片顯示的是相同狀態。'Save hold medians ...' 會找出這些停載，對每個節點取停載期間所有時刻位移的中位數，再以 'half window nodes' 計算應變，並寫出每次停載一個時刻的檔案。請用第二個 Surface Fields node 載入；目前載入的結果不變。
+  這種方式不必對相鄰點平均就能去除隨機雜訊，因此保留峰值。但無法去除所有照片共同的誤差（校正、比對時被抹平的挫屈）。停載的定義：至少 'photos per hold' 個時刻，其間沒有超過 'hold gap' 的暫停，且試體移動最多的部分維持在 'hold tolerance' 之內。請連停載時的照片也一起追蹤，不要只追蹤試體移動時的照片。檔案中另有 n_photos 與 drift（停載後半減前半）。
+
+ARROWS 箭頭
+  只用於位移：把位移放大 'length factor' 倍繪出。在照片上會投影到相機中，在攤平檢視上則為 (u, v) 分量。選擇 X、Y、Z、u、v、n 時只畫該分量。
+
+PHOTOS 照片
+  連接 'tracks' 並提供照片時間（photo_t / names 或時間軸 CSV）。色彩畫在移動後的點上，因此會跟隨試體。

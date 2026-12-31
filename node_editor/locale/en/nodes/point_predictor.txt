@@ -1,0 +1,17 @@
+[what]
+Guesses where points will be in the next photo from where they were in the last ones:
+- last known:  next = now
+- linear:  next = 2 now - before (constant velocity)
+- polynomial of degree d through the last d + 1 positions
+- exponential smoothing of the velocity:  v = alpha * (now - before) + (1 - alpha) * v ;  next = now + v
+- Kalman filter with a constant-velocity model
+[design]
+A tracker searches near the start position it is given. A good guess allows a smaller search range, which is faster and less likely to find a wrong but similar place. With a short history the node falls back to simpler methods and says so in 'confidence'. The prediction must be delayed by one step (Array Feedback) before it is used as a start value.
+[in points]
+Measured points of this photo, (N, 2). When N changes, the history starts again.
+[in reset]
+A new event clears the history, for example before the next series.
+[out predicted]
+Expected positions in the next photo, (N, 2).
+[out confidence]
+For each point: 0 = no history (just the present position), 0.5 = one earlier position, 1 = enough history for the chosen method.

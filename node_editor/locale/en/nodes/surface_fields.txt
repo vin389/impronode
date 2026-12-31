@@ -1,0 +1,31 @@
+[what]
+Displacement and strain of up to three tracked surfaces over the whole test, drawn as colours and arrows on the photo or on the flattened surface.
+1. Displacement: every point seen by two or more cameras is triangulated; d = X(t) - X(0), in X, Y, Z and along the mesh rows u, columns v and normal n.
+2. Strain: a plane is fitted to the displacements of the nodes around each node (gauge length = 2 x half window x mesh spacing); from its slopes the Green-Lagrange strain E = (F^T F - I) / 2 follows. From it: principal strains, maximum shear strain and von Mises equivalent strain.
+3. Optional filters against grain, over space and time, and medians of load holds.
+[design]
+Strain is a small difference of measured numbers, so noise is enlarged: noise is about tracking noise / gauge length. The window is therefore a choice between noise and detail and is left to you. Green-Lagrange strain does not mistake a rotation for strain. Each camera's error in the unloaded state is removed first, so a camera that drops out for a moment does not make the surface jump. Filters change only the pictures and numbers shown; the result files and output pins always keep the measured, unfiltered fields. It either computes, or loads results made earlier.
+[in cam_params]
+The cameras with poses, one row each. Needed to compute and to draw on photos.
+[in img_pts_1, img_pts_2, img_pts_3]
+Image points of this mesh at common times, (S, C, N, 2), from Time Resample. Not needed when result files are loaded.
+[in img_pts_0_*]
+Image points of this mesh in the unloaded state, (C, N, 2), from Surface Mesh Matcher. Without it the first time at which all cameras see the surface is used.
+[in grid_shape_*]
+[rows, columns] of this mesh.
+[in t]
+The times of the S rows, seconds.
+[in tracks]
+Track set; tells which photos lie behind the colours.
+[in photo_t]
+Time of every photo of every camera, (C, n), from Common Timeline; to choose the right photo.
+[in names]
+Camera names of the rows of 'photo_t'.
+[out image]
+The picture last drawn.
+[out disp_1, disp_2, disp_3]
+Displacement X, Y, Z of this mesh, (S, rows, columns, 3), not filtered; NaN = no value.
+[out strain_1, strain_2, strain_3]
+Strains euu, evv, guv of this mesh, (S, rows, columns, 3), not filtered; 0.01 = 1 %.
+[out t]
+Times of the fields, (S,), seconds.
